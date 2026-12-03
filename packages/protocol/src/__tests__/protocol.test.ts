@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { parseCommandEnvelope, parseEventEnvelope } from '../index.js';
+
+const envelope = (event: unknown, overrides: Record<string, unknown> = {}) => ({
+  schemaVersion: 1,
+  runId: 'run-1',
+  seq: 1,
+  at: '2026-12-03T09:00:00.000Z',
+  event,
+  ...overrides,
+});
+
+describe('parseEventEnvelope', () => {
+  it('accepts a well-formed event', () => {
+    const r = parseEventEnvelope(envelope({ kind: 'tool_used', agentId: 'lead', toolUseId: 't1', tool: 'Edit', summary: 'Edit: a.ts', filePath: 'a.ts' }));
+    expect(r.ok).toBe(true);
+  });
+
+  it('reports a newer schema version as unknown_version, not invalid', () => {
+    const r = parseEventEnvelope(envelope({ kind: 'run_completed', summary: 'ok' }, { schemaVersion: 2 }));
+    expect(r).toMatchObject({ ok: false, reason: 'unknown_version', version: 2 });
+  });
+
+  it('rejects an unknown event kind', () => {
+    const r = parseEventEnvelope(envelope({ kind: 'agent_walked', agentId: 'lead' }));
+    expect(r).toMatchObject({ ok: false, reason: 'invalid' });
+  });
+
+  it('rejects presentation fields smuggled into an event', () => {
+    const r = parseEventEnvelope(envelope({ kind: 'agent_message', agentId: 'lead', text: 'hi', duration: 3500 }));
+    expect(r).toMatchObject({ ok: false, reason: 'invalid' });
+  });
+
+  it('rejects seq 0 and a non-ISO timestamp', () => {
+    expect(parseEventEnvelope(envelope({ kind: 'run_completed', summary: '' }, { seq: 0 })).ok).toBe(false);
+    expect(parseEventEnvelope(envelope({ kind: 'run_completed', summary: '' }, { at: 'yesterday' })).ok).toBe(false);
+  });
+
+  it('survives a null payload', () => {
+    expect(parseEventEnvelope(null)).toMatchObject({ ok: false, reason: 'unknown_version' });
+  });
+});
+
+describe('parseCommandEnvelope', () => {
+  const id = '6f1c2b8e-3a4d-4e5f-9a0b-1c2d3e4f5a6b';
+
+  it('accepts a start_run command', () => {
+    const r = parseCommandEnvelope({ commandId: id, command: { kind: 'start_run', prompt: 'fix the test', mode: 'write', workspacePath: '/repo' } });
+    expect(r.ok).toBe(true);
+  });
+
+  it('rejects a command without a uuid commandId', () => {
+    expect(parseCommandEnvelope({ commandId: 'abc', command: { kind: 'cancel_run', runId: 'r' } }).ok).toBe(false);
+  });
+
+  it('rejects an empty prompt and an unknown mode', () => {
+    expect(parseCommandEnvelope({ commandId: id, command: { kind: 'start_run', prompt: '', mode: 'write', workspacePath: '/r' } }).ok).toBe(false);
+    expect(parseCommandEnvelope({ commandId: id, command: { kind: 'start_run', prompt: 'x', mode: 'bypass', workspacePath: '/r' } }).ok).toBe(false);
+  });
+});

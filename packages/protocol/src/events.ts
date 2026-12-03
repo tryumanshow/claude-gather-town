@@ -1,0 +1,122 @@
+import { z } from 'zod';
+
+/**
+ * Domain events: facts about what an agent run actually did.
+ * They carry no presentation data (durations, bubbles, positions); the renderer derives all of that.
+ */
+
+export const EVENT_SCHEMA_VERSION = 1;
+
+/** `lead` for the run's top-level session; the spawning tool_use id for a subagent. */
+const AgentId = z.string().min(1);
+const RunId = z.string().min(1);
+
+export const Budget = z.strictObject({
+  maxTurns: z.number().int().positive(),
+  maxUsd: z.number().positive(),
+  timeoutMs: z.number().int().positive(),
+});
+export type Budget = z.infer<typeof Budget>;
+
+export const RunMode = z.enum(['read', 'write']);
+export type RunMode = z.infer<typeof RunMode>;
+
+export const RunFailureReason = z.enum(['error', 'budget', 'timeout', 'cancelled']);
+export type RunFailureReason = z.infer<typeof RunFailureReason>;
+
+export const PermissionDecision = z.enum(['allow', 'deny']);
+export type PermissionDecision = z.infer<typeof PermissionDecision>;
+
+export const DomainEvent = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('run_started'),
+    prompt: z.string(),
+    mode: RunMode,
+    workspacePath: z.string(),
+    /** Directory the agent runs in; a dedicated worktree for write runs. */
+    cwd: z.string(),
+    budget: Budget,
+  }),
+  z.strictObject({
+    kind: z.literal('agent_message'),
+    agentId: AgentId,
+    text: z.string(),
+  }),
+  z.strictObject({
+    kind: z.literal('tool_used'),
+    agentId: AgentId,
+    toolUseId: z.string(),
+    tool: z.string(),
+    /** One-line human summary, e.g. `Edit: src/app.ts`. */
+    summary: z.string(),
+    /** Set for tools that read or change a file. */
+    filePath: z.string().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('tool_result'),
+    agentId: AgentId,
+    toolUseId: z.string(),
+    isError: z.boolean(),
+    /** Truncated output for display; never the full payload. */
+    preview: z.string(),
+  }),
+  z.strictObject({
+    kind: z.literal('subagent_spawned'),
+    agentId: AgentId,
+    parentAgentId: AgentId,
+    /** Persona the orchestrator delegated to, when it named one. */
+    personaId: z.string().optional(),
+    description: z.string(),
+  }),
+  z.strictObject({
+    kind: z.literal('subagent_completed'),
+    agentId: AgentId,
+    status: z.enum(['completed', 'failed', 'stopped']),
+  }),
+  z.strictObject({
+    kind: z.literal('permission_requested'),
+    requestId: z.string(),
+    agentId: AgentId,
+    tool: z.string(),
+    summary: z.string(),
+  }),
+  z.strictObject({
+    kind: z.literal('permission_decided'),
+    requestId: z.string(),
+    decision: PermissionDecision,
+    decidedBy: z.enum(['policy', 'user', 'timeout']),
+    /** Policy rule that decided, when `decidedBy` is `policy`. */
+    ruleId: z.string().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('usage_updated'),
+    /** Cumulative for the run. */
+    turns: z.number().int().nonnegative(),
+    costUsd: z.number().nonnegative(),
+  }),
+  z.strictObject({
+    kind: z.literal('run_completed'),
+    summary: z.string(),
+  }),
+  z.strictObject({
+    kind: z.literal('run_failed'),
+    reason: RunFailureReason,
+    message: z.string(),
+  }),
+]);
+export type DomainEvent = z.infer<typeof DomainEvent>;
+export type DomainEventKind = DomainEvent['kind'];
+
+/** A stored event: one line of a run's append-only log. */
+export const EventEnvelope = z.strictObject({
+  schemaVersion: z.literal(EVENT_SCHEMA_VERSION),
+  runId: RunId,
+  /** 1-based, strictly increasing within a run, no gaps. */
+  seq: z.number().int().positive(),
+  /** ISO-8601 time the core recorded the event. */
+  at: z.iso.datetime(),
+  event: DomainEvent,
+});
+export type EventEnvelope = z.infer<typeof EventEnvelope>;
+
+export const TERMINAL_EVENT_KINDS: ReadonlySet<DomainEventKind> = new Set(['run_completed', 'run_failed']);

@@ -24,10 +24,10 @@
   - [x] FileHandler 경로 검사를 `path.relative` + realpath 기반으로 교체
   - [x] vitest 도입, CI 에 test 단계 추가 (P1 에서 앞당김)
   - 검증: 단위 테스트 9건, 실서버에서 바인딩·Origin 거부·LAN 접속 거부 확인
-- [ ] P1. 테스트 기반 + 프로토콜
-  - [ ] vitest 도입, CI 에 test 단계 추가
-  - [ ] `packages/protocol`: zod 스키마로 커맨드·이벤트 정의 (`runId`, `seq`, `schemaVersion`, `commandId`)
-  - 검증: 스키마 계약 테스트
+- [x] P1. 프로토콜
+  - [x] vitest 도입, CI 에 test 단계 추가 (P0 에서 완료)
+  - [x] `packages/protocol`: zod strict 스키마로 커맨드 5종·이벤트 11종 정의 (`runId`, `seq`, `schemaVersion`, `commandId`)
+  - 검증: 계약 테스트 9건 (버전 불일치, 표현 필드 혼입, seq/시각 형식, 커맨드 검증)
 - [ ] P2. 코어 (hexagonal) + 이벤트 스토어 (원칙 4, 7, 8)
   - [ ] `packages/core`: domain 상태머신(Run, PermissionRequest), application use case, ports
   - [ ] SQLite append-only EventStore 어댑터 + migration
@@ -79,3 +79,12 @@
   - 같은 PC 의 로컬 프로세스는 이미 사용자 권한이라 토큰이 지키는 것이 없음
   - 포트 자체는 P4 에서 제거
 - 남은 구멍 (P4 에서 해소): 허용된 Origin 의 페이지는 여전히 `terminal:spawn` 으로 셸을 얻는다. P0 은 외부 공격 경로만 막는다.
+
+### P1
+
+- 결과: 이벤트 11종, 커맨드 5종. 루트 `npm test` 가 전 워크스페이스 테스트를 돌린다.
+- 설계 문서 수정
+  - 이벤트 목록: `file_edited` 를 `tool_used.filePath` 로 흡수, `agent_message`·`tool_result`·`usage_updated` 추가. 같은 사실을 두 이벤트로 기록하면 projection 의 기준이 모호해짐.
+  - 커맨드: `SelectWorkspace` 제거 (`start_run` 이 workspacePath 를 싣는다), 재동기화용 `sync_events` 추가.
+  - 스키마 strict: 표현용 필드가 이벤트에 섞이면 조용히 버리지 않고 거부한다.
+- 아직 기존 `shared` 프로토콜과 공존한다. 교체는 P4~P5.
