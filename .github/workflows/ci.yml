@@ -34,3 +34,6 @@ jobs:
 
       - name: Type check & build (client)
         run: npm run build -w @theater/client
+
+      - name: Unit tests (server)
+        run: npm test -w @theater/server

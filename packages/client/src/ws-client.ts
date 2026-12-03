@@ -7,7 +7,8 @@ class WsClient {
 
   connect(): void {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.hostname || 'localhost';
+    // The server binds loopback only; 127.0.0.1 avoids `localhost` resolving to ::1 first.
+    const host = '127.0.0.1';
     const port = 3001;
     const url = `${protocol}//${host}:${port}`;
 

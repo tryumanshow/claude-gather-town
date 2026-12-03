@@ -1,0 +1,81 @@
+# 프로덕션 아키텍처 전환 계획
+
+- 설계 문서: https://claude.ai/artifact/8B2gwJhYDPBm9QNTPbzWvr
+- 작업 위치: worktree `~/claude-gather-town-prod`, 브랜치 `arch/production` (main 의 미커밋 변경은 건드리지 않음)
+
+## 진행 방식 (핑퐁 루프)
+
+- 단계마다 아래 순서를 반복한다.
+  1. 설계 문서의 해당 원칙·섹션을 다시 읽는다.
+  2. 코드를 구현한다.
+  3. 검증한다 (typecheck, 테스트, 해당 원칙 위반 grep).
+  4. 설계와 코드가 어긋나면 둘 중 틀린 쪽을 고친다. 문서를 고칠 때는 이유를 이 파일 Review 에 남긴다.
+  5. 단계 단위로 커밋한다.
+
+## 전략
+
+- strangler 방식: 새 패키지(`core`, `desktop`)를 옆에 세우고, 기존 `server` 는 마지막 단계에서 제거한다.
+- 재사용: `shared` 타입 일부, `EventMapper` 변환 로직, 클라이언트 Phaser 에셋 생성기, 페르소나 md.
+
+## 단계
+
+- [x] P0. 즉시 차단 (원칙 1 임시 조치)
+  - [x] 서버 `127.0.0.1` 바인딩 + WebSocket Origin 허용 목록 (실행 토큰은 제외, Review 참고)
+  - [x] FileHandler 경로 검사를 `path.relative` + realpath 기반으로 교체
+  - [x] vitest 도입, CI 에 test 단계 추가 (P1 에서 앞당김)
+  - 검증: 단위 테스트 9건, 실서버에서 바인딩·Origin 거부·LAN 접속 거부 확인
+- [ ] P1. 테스트 기반 + 프로토콜
+  - [ ] vitest 도입, CI 에 test 단계 추가
+  - [ ] `packages/protocol`: zod 스키마로 커맨드·이벤트 정의 (`runId`, `seq`, `schemaVersion`, `commandId`)
+  - 검증: 스키마 계약 테스트
+- [ ] P2. 코어 (hexagonal) + 이벤트 스토어 (원칙 4, 7, 8)
+  - [ ] `packages/core`: domain 상태머신(Run, PermissionRequest), application use case, ports
+  - [ ] SQLite append-only EventStore 어댑터 + migration
+  - [ ] fake `AgentRuntime` (녹화 스트림 재생)
+  - [ ] 권한 정책 엔진 (선언형 규칙, `permission_decided` 이벤트)
+  - [ ] 예산·타임아웃·취소
+  - [ ] 의존 방향 lint (dependency-cruiser)
+  - 검증: 상태머신/정책 단위 테스트, fake runtime 오케스트레이션 테스트
+- [ ] P3. Claude Agent SDK 어댑터 + worktree 격리 (원칙 6, 11)
+  - [ ] `EventMapper` 를 어댑터 안으로 이동, SDK 타입 누출 차단
+  - [ ] git worktree 생성·정리·고아 정리, MergeRun
+  - [ ] 인증: API 키 / Bedrock / Vertex 만
+  - 검증: 임시 git 레포에서 worktree 수명주기 테스트, SDK smoke 1건(API 키 있을 때만)
+- [ ] P4. Electron 셸 (원칙 1, 2, 3, 9, 10)
+  - [ ] main / preload(contextBridge) / renderer, 포트 제거
+  - [ ] Agent host, PTY host(node-pty) 를 utilityProcess 로 분리
+  - [ ] userData 저장소, safeStorage 키 저장
+  - 검증: 앱 기동, `lsof` 로 리슨 포트 0개 확인, Playwright Electron E2E 1건(fake runtime)
+- [ ] P5. 클라이언트 projection 전환 (원칙 4, 5)
+  - [ ] 이벤트 → WorldState projection (순수 함수, 시계·난수 없음)
+  - [ ] 연출 계층을 클라이언트로 이동, 서버 대사 풀·`calcWalkDelay` 제거
+  - [ ] 캐릭터 ↔ 실제 subagent 1:1, Brain 기본 경로에서 제거, 페르소나 데이터화
+  - 검증: 이벤트 fixture → projection 스냅샷 테스트
+- [ ] P6. 정리 + 배포 준비 (원칙 12)
+  - [ ] 기존 `packages/server`, `/api/hello`, 미사용 three.js 의존성, `UIScene`, `test-tc.ts` 제거
+  - [ ] electron-builder 설정, electron-updater, opt-in 크래시 리포트 + 마스킹
+  - [ ] README, ARCHITECTURE.md 를 새 구조로 갱신
+  - 검증: 3 OS 패키징 CI (서명은 인증서가 없으면 설정만)
+
+## 이 환경에서 검증할 수 없는 것
+
+- 코드 서명·notarization (인증서 필요)
+- 실제 Claude API 호출 smoke (API 키 필요)
+- Windows/Linux 실기 동작 (CI matrix 로 빌드만 확인)
+
+## Review
+
+(단계마다 결과와 설계 문서 수정 내역을 여기 적는다)
+
+### P0
+
+- 결과
+  - `lsof`: `TCP 127.0.0.1:3001 (LISTEN)` 하나만 존재
+  - Origin `http://localhost:5173` → 연결, `https://evil.example` → 401, Origin 없음 → 연결
+  - LAN IP:3001 → connection refused
+  - 경로 가드: 접두사가 같은 형제 디렉토리, `..` 우회, 밖을 가리키는 심링크 모두 거부
+- 계획 변경: 실행 토큰 제외
+  - LAN 은 바인딩으로, 브라우저 하이재킹은 Origin 검사로 막힘
+  - 같은 PC 의 로컬 프로세스는 이미 사용자 권한이라 토큰이 지키는 것이 없음
+  - 포트 자체는 P4 에서 제거
+- 남은 구멍 (P4 에서 해소): 허용된 Origin 의 페이지는 여전히 `terminal:spawn` 으로 셸을 얻는다. P0 은 외부 공격 경로만 막는다.

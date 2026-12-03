@@ -19,10 +19,19 @@ import { checkAuthStatus, handleSetApiKey, handleCheckOAuth } from './handlers/A
 import { handleTerminalSpawn, handleTerminalInput, handleTerminalKill, cleanupTerminals } from './handlers/TerminalManager.js';
 import { handleFileList, handleFileRead } from './handlers/FileHandler.js';
 import { applySavedSeatsToWorld, sendSavedSeats, handleBgAnalyze } from './handlers/SeatManager.js';
+import { isAllowedOrigin, parseAllowedOrigins } from './security/originGuard.js';
 
 const app = express();
 const server = createServer(app);
-const wss = new WebSocketServer({ server });
+const allowedOrigins = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+const wss = new WebSocketServer({
+  server,
+  verifyClient: ({ origin }: { origin?: string }) => {
+    const ok = isAllowedOrigin(origin, allowedOrigins);
+    if (!ok) console.warn(`Rejected WebSocket from origin: ${origin}`);
+    return ok;
+  },
+});
 
 app.use(express.json());
 
@@ -236,6 +245,7 @@ wss.on('connection', (ws) => {
 });
 
 const PORT = 3001;
-server.listen(PORT, () => {
-  console.log(`Claude Gather.town server running on http://localhost:${PORT}`);
+const HOST = '127.0.0.1';
+server.listen(PORT, HOST, () => {
+  console.log(`Claude Gather.town server running on http://${HOST}:${PORT}`);
 });

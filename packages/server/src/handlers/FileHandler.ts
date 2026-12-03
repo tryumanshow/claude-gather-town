@@ -2,6 +2,7 @@ import { resolve } from 'path';
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { WebSocket } from 'ws';
 import { toErrorMessage } from '@theater/shared';
+import { isPathWithin } from '../security/pathGuard.js';
 
 const extMap: Record<string, string> = {
   ts: 'typescript', tsx: 'typescript', js: 'javascript', jsx: 'javascript',
@@ -16,7 +17,7 @@ const extMap: Record<string, string> = {
 export function handleFileList(ws: WebSocket, dirPath: string): void {
   const resolvedDir = resolve(dirPath);
   const homeDir = process.env.HOME || '/tmp';
-  if (!resolvedDir.startsWith(homeDir)) {
+  if (!isPathWithin(homeDir, resolvedDir)) {
     ws.send(JSON.stringify({ type: 'file:list:result', payload: { dirPath, entries: [], error: 'Access denied: path outside home directory' } }));
   } else try {
     const entries = readdirSync(resolvedDir, { withFileTypes: true })
@@ -44,7 +45,7 @@ export function handleFileList(ws: WebSocket, dirPath: string): void {
 export function handleFileRead(ws: WebSocket, rawFilePath: string): void {
   const filePath = resolve(rawFilePath);
   const homeDir = process.env.HOME || '/tmp';
-  if (!filePath.startsWith(homeDir)) {
+  if (!isPathWithin(homeDir, filePath)) {
     ws.send(JSON.stringify({ type: 'file:read:result', payload: { filePath, content: '', language: 'plaintext', error: 'Access denied: path outside home directory' } }));
   } else {
     try {
