@@ -28,14 +28,14 @@
   - [x] vitest 도입, CI 에 test 단계 추가 (P0 에서 완료)
   - [x] `packages/protocol`: zod strict 스키마로 커맨드 5종·이벤트 11종 정의 (`runId`, `seq`, `schemaVersion`, `commandId`)
   - 검증: 계약 테스트 9건 (버전 불일치, 표현 필드 혼입, seq/시각 형식, 커맨드 검증)
-- [ ] P2. 코어 (hexagonal) + 이벤트 스토어 (원칙 4, 7, 8)
-  - [ ] `packages/core`: domain 상태머신(Run, PermissionRequest), application use case, ports
-  - [ ] SQLite append-only EventStore 어댑터 + migration
-  - [ ] fake `AgentRuntime` (녹화 스트림 재생)
-  - [ ] 권한 정책 엔진 (선언형 규칙, `permission_decided` 이벤트)
-  - [ ] 예산·타임아웃·취소
-  - [ ] 의존 방향 lint (dependency-cruiser)
-  - 검증: 상태머신/정책 단위 테스트, fake runtime 오케스트레이션 테스트
+- [x] P2. 코어 (hexagonal) + 이벤트 스토어 (원칙 4, 7, 8)
+  - [x] `packages/core`: domain(권한 정책, 도구 요약), application(RunService, CommandHandler), ports
+  - [x] `node:sqlite` append-only EventStore + migration + UPDATE/DELETE 차단 트리거
+  - [x] fake `ReplayRuntime` (녹화 스크립트 재생, 실제 gate 통과)
+  - [x] 권한 정책 엔진 (선언형 규칙 9개, 모든 판정을 `permission_decided` 로 기록)
+  - [x] 예산·타임아웃·취소, 취소 시 열린 확인 요청 즉시 종료
+  - [x] 의존 방향 lint (dependency-cruiser), CI 연결
+  - 검증: 테스트 37건, lint 실제 트리 통과 + 주입한 위반 4건 모두 검출
 - [ ] P3. Claude Agent SDK 어댑터 + worktree 격리 (원칙 6, 11)
   - [ ] `EventMapper` 를 어댑터 안으로 이동, SDK 타입 누출 차단
   - [ ] git worktree 생성·정리·고아 정리, MergeRun
@@ -88,3 +88,17 @@
   - 커맨드: `SelectWorkspace` 제거 (`start_run` 이 workspacePath 를 싣는다), 재동기화용 `sync_events` 추가.
   - 스키마 strict: 표현용 필드가 이벤트에 섞이면 조용히 버리지 않고 거부한다.
 - 아직 기존 `shared` 프로토콜과 공존한다. 교체는 P4~P5.
+
+### P2
+
+- 결과: 코어 테스트 37건 (정책 15, RunService 12, 어댑터 6, CommandHandler 4). 전체 55건.
+- 구현 중 발견한 결함
+  - 확인 요청 대기 중 취소하면 교착: 런타임이 gate 에서 기다리느라 abort 를 못 봄 → 실패 처리 시 열린 요청을 즉시 거부(`run_ended`)
+  - 테스트 fake 의 경로 판정이 `..` 를 통과시킴 → `path.resolve` 로 교체
+  - depcruise 가 실제로는 크래시했는데 파이프 때문에 exit 0 으로 보였음 → 형제 패키지 미추적 설정, 위반 주입으로 검출 확인
+  - `npx depcruise` 가 미설치 상태에서 레지스트리의 동명 placeholder 패키지를 받아 실행함 → 앞으로 `npx --no-install` 만 사용
+- 설계 문서 수정
+  - 권한 표를 실제 규칙 9개(순서, id, 판정)로 교체. worktree 밖 읽기를 '확인'으로 강화 (비밀 파일 유출 방지)
+  - 데이터 섹션: `node:sqlite` 선택 이유, 트리거로 append-only 강제, 저장 전 재검증
+  - `permission_decided.decidedBy` 에 `run_ended` 추가
+- 남은 것: `fsPath.ts` 와 서버의 `pathGuard.ts` 중복. 서버는 P6 에서 제거되므로 그때 해소.

@@ -8,7 +8,8 @@
     "dev": "concurrently \"npm run dev -w @theater/server\" \"npm run dev -w @theater/client\"",
     "build": "npm run build -w @theater/shared && npm run build -w @theater/server && npm run build -w @theater/client",
     "clean": "rm -rf packages/*/dist packages/*/node_modules node_modules",
-    "test": "npm test --workspaces --if-present"
+    "test": "npm test --workspaces --if-present",
+    "lint:deps": "npm run lint:deps --workspaces --if-present"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

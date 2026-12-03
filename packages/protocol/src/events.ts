@@ -84,7 +84,8 @@ export const DomainEvent = z.discriminatedUnion('kind', [
     kind: z.literal('permission_decided'),
     requestId: z.string(),
     decision: PermissionDecision,
-    decidedBy: z.enum(['policy', 'user', 'timeout']),
+    /** `run_ended`: the run finished or was cancelled while the prompt was open. */
+    decidedBy: z.enum(['policy', 'user', 'timeout', 'run_ended']),
     /** Policy rule that decided, when `decidedBy` is `policy`. */
     ruleId: z.string().optional(),
   }),

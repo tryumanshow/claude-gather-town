@@ -1,0 +1,208 @@
+import type { Budget, DomainEvent, EventEnvelope, PermissionDecision, RunFailureReason, RunMode } from '@theater/protocol';
+import type { PolicyRule } from '../domain/permissionPolicy.js';
+import { evaluatePolicy } from '../domain/permissionPolicy.js';
+import { summarizeTool } from '../domain/toolSummary.js';
+import type { AgentRuntime, Clock, EventStore, IdGenerator, ToolGate, Workspaces } from '../ports.js';
+
+export interface RunServiceDeps {
+  runtime: AgentRuntime;
+  store: EventStore;
+  workspaces: Workspaces;
+  clock: Clock;
+  ids: IdGenerator;
+  policy: readonly PolicyRule[];
+  budget: Budget;
+  /** How long a permission prompt waits for the user before it is denied. */
+  permissionTimeoutMs: number;
+}
+
+export interface StartRunInput {
+  prompt: string;
+  mode: RunMode;
+  workspacePath: string;
+}
+
+interface Failure {
+  reason: RunFailureReason;
+  message: string;
+}
+
+interface ActiveRun {
+  controller: AbortController;
+  /** First failure wins; later ones are ignored. */
+  fail: (failure: Failure) => void;
+}
+
+interface PendingPrompt {
+  runId: string;
+  resolve: (decision: PermissionDecision, decidedBy: 'user' | 'timeout' | 'run_ended') => void;
+}
+
+/**
+ * Owns the lifecycle of agent runs: records every fact as an event, enforces budget,
+ * timeout and cancellation, and decides every tool use through the permission policy.
+ */
+export class RunService {
+  private readonly active = new Map<string, ActiveRun>();
+  private readonly prompts = new Map<string, PendingPrompt>();
+  private readonly listeners = new Set<(envelope: EventEnvelope) => void>();
+
+  constructor(private readonly deps: RunServiceDeps) {}
+
+  onEvent(listener: (envelope: EventEnvelope) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  events(runId: string, afterSeq: number): EventEnvelope[] {
+    return this.deps.store.read(runId, afterSeq);
+  }
+
+  isActive(runId: string): boolean {
+    return this.active.has(runId);
+  }
+
+  /** Records `run_started` and begins the run. `done` settles once a terminal event is recorded. */
+  async start(input: StartRunInput): Promise<{ runId: string; done: Promise<void> }> {
+    const runId = this.deps.ids.next();
+    const { cwd } = await this.deps.workspaces.prepare(runId, input.workspacePath, input.mode);
+    this.record(runId, {
+      kind: 'run_started',
+      prompt: input.prompt,
+      mode: input.mode,
+      workspacePath: input.workspacePath,
+      cwd,
+      budget: this.deps.budget,
+    });
+
+    const controller = new AbortController();
+    let failure: Failure | null = null;
+    const fail = (f: Failure): void => {
+      if (failure) return;
+      failure = f;
+      controller.abort();
+      // A runtime blocked on a prompt would otherwise never observe the abort.
+      this.closePendingPrompts(runId);
+    };
+    this.active.set(runId, { controller, fail });
+
+    const done = this.execute(runId, input, cwd, controller.signal, fail, () => failure);
+    return { runId, done };
+  }
+
+  /** Returns false when the run is not active (unknown or already finished). */
+  cancel(runId: string): boolean {
+    const run = this.active.get(runId);
+    if (!run) return false;
+    run.fail({ reason: 'cancelled', message: 'Cancelled by the user.' });
+    return true;
+  }
+
+  /** Returns false when no prompt with this id is waiting. */
+  answerPermission(requestId: string, decision: PermissionDecision): boolean {
+    const prompt = this.prompts.get(requestId);
+    if (!prompt) return false;
+    prompt.resolve(decision, 'user');
+    return true;
+  }
+
+  private record(runId: string, event: DomainEvent): EventEnvelope {
+    const envelope = this.deps.store.append(runId, event, this.deps.clock.now());
+    for (const listener of this.listeners) listener(envelope);
+    return envelope;
+  }
+
+  private async execute(
+    runId: string,
+    input: StartRunInput,
+    cwd: string,
+    signal: AbortSignal,
+    fail: (f: Failure) => void,
+    currentFailure: () => Failure | null,
+  ): Promise<void> {
+    const { budget, runtime } = this.deps;
+    const timer = setTimeout(
+      () => fail({ reason: 'timeout', message: `Run exceeded ${budget.timeoutMs} ms.` }),
+      budget.timeoutMs,
+    );
+    let summary: string | null = null;
+
+    try {
+      const gate = this.makeGate(runId, input.mode, cwd, signal);
+      for await (const event of runtime.run({ prompt: input.prompt, cwd, maxTurns: budget.maxTurns, gate, signal })) {
+        if (currentFailure()) break;
+        if (event.kind === 'finished') {
+          summary = event.summary;
+          break;
+        }
+        this.record(runId, event);
+        if (event.kind === 'usage_updated') {
+          if (event.costUsd > budget.maxUsd) {
+            fail({ reason: 'budget', message: `Cost $${event.costUsd.toFixed(4)} exceeded the $${budget.maxUsd} limit.` });
+          } else if (event.turns > budget.maxTurns) {
+            fail({ reason: 'budget', message: `Run used ${event.turns} turns; the limit is ${budget.maxTurns}.` });
+          }
+        }
+      }
+      if (summary === null) fail({ reason: 'error', message: 'The agent stopped without a result.' });
+    } catch (err) {
+      fail({ reason: 'error', message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      clearTimeout(timer);
+      this.active.delete(runId);
+      this.closePendingPrompts(runId);
+    }
+
+    const failure = currentFailure();
+    if (failure) {
+      this.record(runId, { kind: 'run_failed', reason: failure.reason, message: failure.message });
+    } else {
+      this.record(runId, { kind: 'run_completed', summary: summary ?? '' });
+    }
+  }
+
+  private makeGate(runId: string, mode: RunMode, cwd: string, signal: AbortSignal): ToolGate {
+    return async ({ agentId, tool, input }) => {
+      const requestId = this.deps.ids.next();
+      const decision = evaluatePolicy(this.deps.policy, { tool, input }, {
+        mode,
+        isInside: (path) => this.deps.workspaces.isInside(cwd, path),
+      });
+
+      if (decision.verdict !== 'ask') {
+        this.record(runId, {
+          kind: 'permission_decided',
+          requestId,
+          decision: decision.verdict,
+          decidedBy: 'policy',
+          ruleId: decision.ruleId,
+        });
+        return decision.verdict;
+      }
+
+      if (signal.aborted) return 'deny';
+      this.record(runId, { kind: 'permission_requested', requestId, agentId, tool, summary: summarizeTool(tool, input) });
+      return this.waitForUser(runId, requestId);
+    };
+  }
+
+  private waitForUser(runId: string, requestId: string): Promise<PermissionDecision> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => settle('deny', 'timeout'), this.deps.permissionTimeoutMs);
+      const settle = (decision: PermissionDecision, decidedBy: 'user' | 'timeout' | 'run_ended'): void => {
+        if (!this.prompts.delete(requestId)) return;
+        clearTimeout(timer);
+        this.record(runId, { kind: 'permission_decided', requestId, decision, decidedBy });
+        resolve(decision);
+      };
+      this.prompts.set(requestId, { runId, resolve: settle });
+    });
+  }
+
+  /** Denies every prompt still open for the run, so the runtime is never left waiting on an ended run. */
+  private closePendingPrompts(runId: string): void {
+    for (const prompt of [...this.prompts.values()]) {
+      if (prompt.runId === runId) prompt.resolve('deny', 'run_ended');
+    }
+  }
+}

@@ -35,5 +35,8 @@ jobs:
       - name: Type check & build (client)
         run: npm run build -w @theater/client
 
-      - name: Unit tests (server)
-        run: npm test -w @theater/server
+      - name: Unit tests (all packages)
+        run: npm test
+
+      - name: Dependency direction (hexagonal layers)
+        run: npm run lint:deps
