@@ -1,8 +1,10 @@
 import type { Budget, DomainEvent, EventEnvelope, PermissionDecision, RunFailureReason, RunMode } from '@theater/protocol';
+import { TERMINAL_EVENT_KINDS } from '@theater/protocol';
 import type { PolicyRule } from '../domain/permissionPolicy.js';
 import { evaluatePolicy } from '../domain/permissionPolicy.js';
 import { summarizeTool } from '../domain/toolSummary.js';
 import type { AgentRuntime, Clock, EventStore, IdGenerator, ToolGate, Workspaces } from '../ports.js';
+import { RuntimeLimitError } from '../ports.js';
 
 export interface RunServiceDeps {
   runtime: AgentRuntime;
@@ -106,6 +108,43 @@ export class RunService {
     return true;
   }
 
+  /**
+   * Merges a finished write run into its workspace, or discards it. The outcome is recorded;
+   * a conflict leaves the worktree so the user can resolve it or discard later.
+   */
+  async resolveWorkspace(runId: string, action: 'merge' | 'discard'): Promise<DomainEvent & { kind: 'workspace_resolved' }> {
+    if (this.active.has(runId)) throw new Error(`Run ${runId} is still running.`);
+    const events = this.deps.store.read(runId, 0).map((e) => e.event);
+    const started = events.find((e) => e.kind === 'run_started');
+    if (!started) throw new Error(`Unknown run ${runId}.`);
+    if (started.mode !== 'write') throw new Error('Read-only runs have no changes to merge.');
+    const lastResolution = events.filter((e) => e.kind === 'workspace_resolved').at(-1);
+    if (lastResolution && lastResolution.outcome !== 'conflict') {
+      throw new Error(`Run ${runId} was already ${lastResolution.outcome}.`);
+    }
+
+    const result = await this.deps.workspaces.finish({ runId, workspacePath: started.workspacePath, cwd: started.cwd, action });
+    const event = { kind: 'workspace_resolved' as const, action, outcome: result.outcome, detail: result.detail };
+    this.record(runId, event);
+    return event;
+  }
+
+  /**
+   * Closes out runs that were in flight when the app last exited, so no run stays "running" forever.
+   * Their worktrees stay, so the user can still merge or discard what was done. Returns the closed run ids.
+   */
+  recoverInterrupted(): string[] {
+    const closed: string[] = [];
+    for (const runId of this.deps.store.runIds()) {
+      if (this.active.has(runId)) continue;
+      const events = this.deps.store.read(runId, 0);
+      if (events.some((e) => TERMINAL_EVENT_KINDS.has(e.event.kind))) continue;
+      this.record(runId, { kind: 'run_failed', reason: 'error', message: 'The app exited while this run was in progress.' });
+      closed.push(runId);
+    }
+    return closed;
+  }
+
   private record(runId: string, event: DomainEvent): EventEnvelope {
     const envelope = this.deps.store.append(runId, event, this.deps.clock.now());
     for (const listener of this.listeners) listener(envelope);
@@ -129,7 +168,8 @@ export class RunService {
 
     try {
       const gate = this.makeGate(runId, input.mode, cwd, signal);
-      for await (const event of runtime.run({ prompt: input.prompt, cwd, maxTurns: budget.maxTurns, gate, signal })) {
+      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, gate, signal };
+      for await (const event of runtime.run(params)) {
         if (currentFailure()) break;
         if (event.kind === 'finished') {
           summary = event.summary;
@@ -146,7 +186,8 @@ export class RunService {
       }
       if (summary === null) fail({ reason: 'error', message: 'The agent stopped without a result.' });
     } catch (err) {
-      fail({ reason: 'error', message: err instanceof Error ? err.message : String(err) });
+      const message = err instanceof Error ? err.message : String(err);
+      fail({ reason: err instanceof RuntimeLimitError ? 'budget' : 'error', message });
     } finally {
       clearTimeout(timer);
       this.active.delete(runId);

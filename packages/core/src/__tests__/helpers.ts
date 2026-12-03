@@ -14,6 +14,7 @@ export const DEFAULT_BUDGET: Budget = { maxTurns: 30, maxUsd: 2, timeoutMs: 5_00
 /** Lexical stand-in for the fs-backed check: tests use paths that do not exist on disk. */
 export const fakeWorkspaces: Workspaces = {
   prepare: async (_runId, workspacePath) => ({ cwd: workspacePath }),
+  finish: async ({ action }) => ({ outcome: action === 'merge' ? 'merged' : 'discarded', detail: '' }),
   isInside: (base, path) => {
     const abs = resolve(base, path);
     return abs === base || abs.startsWith(`${base}/`);

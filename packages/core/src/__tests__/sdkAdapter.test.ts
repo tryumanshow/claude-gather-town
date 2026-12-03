@@ -1,0 +1,97 @@
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { describe, expect, it } from 'vitest';
+import { buildRuntimeEnv } from '../adapters/claudeSdkRuntime.js';
+import { SdkEventMapper } from '../adapters/sdkEventMapper.js';
+import { RuntimeLimitError } from '../ports.js';
+
+const msg = (m: Record<string, unknown>): SDKMessage => m as unknown as SDKMessage;
+const assistant = (content: unknown[], parent: string | null = null) =>
+  msg({ type: 'assistant', parent_tool_use_id: parent, message: { content } });
+const result = (fields: Record<string, unknown>) =>
+  msg({ type: 'result', num_turns: 3, total_cost_usd: 0.12, errors: [], ...fields });
+
+describe('SdkEventMapper', () => {
+  it('maps lead text and tool calls, with the file path of file tools', () => {
+    const events = new SdkEventMapper().map(assistant([
+      { type: 'text', text: '  Reading the config.  ' },
+      { type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: 'src/config.ts' } },
+      { type: 'tool_use', id: 'tu2', name: 'Bash', input: { command: 'npm test' } },
+    ]));
+    expect(events).toEqual([
+      { kind: 'agent_message', agentId: 'lead', text: 'Reading the config.' },
+      { kind: 'tool_used', agentId: 'lead', toolUseId: 'tu1', tool: 'Read', summary: 'Read: src/config.ts', filePath: 'src/config.ts' },
+      { kind: 'tool_used', agentId: 'lead', toolUseId: 'tu2', tool: 'Bash', summary: 'Bash: npm test' },
+    ]);
+  });
+
+  it('turns an Agent call into a subagent and attributes its messages to it', () => {
+    const mapper = new SdkEventMapper();
+    expect(mapper.map(assistant([
+      { type: 'tool_use', id: 'agent-1', name: 'Agent', input: { subagent_type: 'jordan', description: 'Write the API' } },
+    ]))).toEqual([
+      { kind: 'subagent_spawned', agentId: 'agent-1', parentAgentId: 'lead', personaId: 'jordan', description: 'Write the API' },
+    ]);
+    expect(mapper.map(assistant([{ type: 'text', text: 'on it' }], 'agent-1'))).toEqual([
+      { kind: 'agent_message', agentId: 'agent-1', text: 'on it' },
+    ]);
+  });
+
+  it('resolves hook calls from a subagent through its task id', () => {
+    const mapper = new SdkEventMapper();
+    mapper.map(msg({ type: 'system', subtype: 'task_started', task_id: 'task-9', tool_use_id: 'agent-1', description: 'x' }));
+    expect(mapper.agentForTask('task-9')).toBe('agent-1');
+    expect(mapper.agentForTask(undefined)).toBe('lead');
+    expect(mapper.agentForTask('unknown')).toBe('lead');
+  });
+
+  it('maps subagent completion and tool results, clipping long output', () => {
+    const mapper = new SdkEventMapper();
+    expect(mapper.map(msg({ type: 'system', subtype: 'task_notification', tool_use_id: 'agent-1', status: 'completed' }))).toEqual([
+      { kind: 'subagent_completed', agentId: 'agent-1', status: 'completed' },
+    ]);
+    const [event] = mapper.map(msg({
+      type: 'user',
+      parent_tool_use_id: null,
+      message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', is_error: true, content: [{ type: 'text', text: 'x'.repeat(900) }] }] },
+    }));
+    expect(event).toMatchObject({ kind: 'tool_result', toolUseId: 'tu1', isError: true });
+    expect(event?.kind === 'tool_result' && event.preview.length).toBe(501);
+  });
+
+  it('ends a successful result with usage and the final summary', () => {
+    expect(new SdkEventMapper().map(result({ subtype: 'success', result: ' Done. ' }))).toEqual([
+      { kind: 'usage_updated', turns: 3, costUsd: 0.12 },
+      { kind: 'finished', summary: 'Done.' },
+    ]);
+  });
+
+  it('raises a limit error for the SDK budget and turn caps, and a plain error otherwise', () => {
+    const mapper = new SdkEventMapper();
+    expect(() => mapper.map(result({ subtype: 'error_max_budget_usd' }))).toThrow(RuntimeLimitError);
+    expect(() => mapper.map(result({ subtype: 'error_max_turns' }))).toThrow(RuntimeLimitError);
+    expect(() => mapper.map(result({ subtype: 'error_during_execution', errors: ['boom'] }))).toThrow(/boom/);
+  });
+});
+
+describe('buildRuntimeEnv', () => {
+  const host = {
+    PATH: '/usr/bin',
+    HOME: '/Users/me',
+    CLAUDE_CODE_OAUTH_TOKEN: 'consumer-oauth-token',
+    ANTHROPIC_API_KEY: 'host-key-must-not-leak',
+    GITHUB_TOKEN: 'unrelated-secret',
+  };
+
+  it('passes only the configured credential and an app-private config dir', () => {
+    const env = buildRuntimeEnv({ auth: { kind: 'api_key', apiKey: 'app-key' }, configDir: '/app/claude' }, host);
+    expect(env).toEqual({ CLAUDE_CONFIG_DIR: '/app/claude', PATH: '/usr/bin', HOME: '/Users/me', ANTHROPIC_API_KEY: 'app-key' });
+  });
+
+  it('never forwards a consumer OAuth token or unrelated secrets', () => {
+    const env = buildRuntimeEnv({ auth: { kind: 'vertex', projectId: 'p', region: 'us-east5' }, configDir: '/c' }, host);
+    expect(env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(env).not.toHaveProperty('ANTHROPIC_API_KEY');
+    expect(env).not.toHaveProperty('GITHUB_TOKEN');
+    expect(env).toMatchObject({ CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'p' });
+  });
+});

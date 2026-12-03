@@ -36,11 +36,13 @@
   - [x] 예산·타임아웃·취소, 취소 시 열린 확인 요청 즉시 종료
   - [x] 의존 방향 lint (dependency-cruiser), CI 연결
   - 검증: 테스트 37건, lint 실제 트리 통과 + 주입한 위반 4건 모두 검출
-- [ ] P3. Claude Agent SDK 어댑터 + worktree 격리 (원칙 6, 11)
-  - [ ] `EventMapper` 를 어댑터 안으로 이동, SDK 타입 누출 차단
-  - [ ] git worktree 생성·정리·고아 정리, MergeRun
-  - [ ] 인증: API 키 / Bedrock / Vertex 만
-  - 검증: 임시 git 레포에서 worktree 수명주기 테스트, SDK smoke 1건(API 키 있을 때만)
+- [x] P3. Claude Agent SDK 어댑터 + worktree 격리 (원칙 6, 11)
+  - [x] `SdkEventMapper` 로 SDK 메시지 → 런타임 이벤트 변환, SDK 타입은 어댑터 밖으로 안 나감
+  - [x] PreToolUse 훅 게이트 (읽기 도구 포함 모든 도구), `canUseTool` 은 보조 경로
+  - [x] `GitWorkspaces`: worktree 생성, merge/discard, 충돌·pre-commit 거부 시 worktree 보존
+  - [x] `resolveWorkspace` (merge_run), `recoverInterrupted` (비정상 종료 run 마감)
+  - [x] 인증: API 키 / Bedrock / Vertex 만, 앱 전용 `CLAUDE_CONFIG_DIR`, env 허용 목록, `settingSources: []`
+  - 검증: 테스트 74건 (실제 git 7건 포함). SDK smoke 는 API 키가 없어 skip
 - [ ] P4. Electron 셸 (원칙 1, 2, 3, 9, 10)
   - [ ] main / preload(contextBridge) / renderer, 포트 제거
   - [ ] Agent host, PTY host(node-pty) 를 utilityProcess 로 분리
@@ -102,3 +104,16 @@
   - 데이터 섹션: `node:sqlite` 선택 이유, 트리거로 append-only 강제, 저장 전 재검증
   - `permission_decided.decidedBy` 에 `run_ended` 추가
 - 남은 것: `fsPath.ts` 와 서버의 `pathGuard.ts` 중복. 서버는 P6 에서 제거되므로 그때 해소.
+
+### P3
+
+- 결과: 코어 56건 + skip 1건(smoke), 전체 74건. 의존 방향 lint 통과.
+- SDK 를 읽고 바꾼 설계
+  - `canUseTool` 은 Claude Code 가 자동 허용하는 읽기 도구에서 호출되지 않음 → 게이트를 PreToolUse 훅으로 옮김 (원칙 7)
+  - SDK 는 기본적으로 `~/.claude` 설정·로그인을 읽음 → `settingSources: []` + 앱 전용 config dir + env 허용 목록 (원칙 11)
+  - 예산 이중화: SDK `maxBudgetUsd`/`maxTurns` → `RuntimeLimitError` → `run_failed(budget)`
+- 구현 중 발견
+  - worktree 는 원본 레포의 hooks 를 공유 → pre-commit 이 에이전트 변경을 거부하면 merge 가 예외로 터졌음 → `conflict` 로 처리하고 worktree 보존
+  - "고아 worktree 정리" 는 잘못된 요구였음: 재시작 후에도 사용자가 그 작업을 merge 하고 싶을 수 있음 → worktree 는 남기고 run 만 `run_failed` 로 마감
+- 설계 문서 수정: worktree 절차 5단계, 비용 상한 이중화, PreToolUse 게이트, 런타임 격리 절, 이벤트 12종(`workspace_resolved`)
+- 미검증 가정 (smoke 로 확인 필요): 훅 입력의 `agent_id` 가 SDK `task_started.task_id` 와 같다. 다르면 서브에이전트의 권한 요청이 lead 로 귀속된다(판정 자체는 정상).

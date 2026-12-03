@@ -96,6 +96,13 @@ export const DomainEvent = z.discriminatedUnion('kind', [
     costUsd: z.number().nonnegative(),
   }),
   z.strictObject({
+    kind: z.literal('workspace_resolved'),
+    action: z.enum(['merge', 'discard']),
+    /** `conflict` leaves the worktree in place so the user can resolve or discard it. */
+    outcome: z.enum(['merged', 'discarded', 'conflict', 'nothing_to_merge']),
+    detail: z.string(),
+  }),
+  z.strictObject({
     kind: z.literal('run_completed'),
     summary: z.string(),
   }),

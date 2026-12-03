@@ -92,6 +92,11 @@ export class SqliteEventStore implements EventStore {
     );
   }
 
+  runIds(): string[] {
+    const rows = this.db.prepare('SELECT DISTINCT run_id FROM events ORDER BY run_id').all() as Array<{ run_id: string }>;
+    return rows.map((r) => r.run_id);
+  }
+
   close(): void {
     this.db.close();
   }

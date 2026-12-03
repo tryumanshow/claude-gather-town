@@ -1,0 +1,109 @@
+import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
+import { query } from '@anthropic-ai/claude-agent-sdk';
+import type { AgentRunParams, AgentRuntime, RuntimeEvent } from '../ports.js';
+import { SdkEventMapper } from './sdkEventMapper.js';
+
+/**
+ * How the runtime authenticates. Consumer claude.ai login (OAuth) is deliberately absent:
+ * third-party products may not use it without Anthropic's approval.
+ */
+export type ModelAuth =
+  | { kind: 'api_key'; apiKey: string }
+  | { kind: 'bedrock'; region: string }
+  | { kind: 'vertex'; projectId: string; region: string };
+
+export interface ClaudeSdkRuntimeConfig {
+  auth: ModelAuth;
+  /** App-private Claude Code config dir, so the user's own ~/.claude login and settings never leak in. */
+  configDir: string;
+  model?: string;
+  /** Variables passed through from the host environment (PATH is always kept). */
+  inheritEnv?: readonly string[];
+}
+
+/** Process environment for the Claude Code child: only what it needs, never the user's OAuth token. */
+export function buildRuntimeEnv(config: ClaudeSdkRuntimeConfig, host: NodeJS.ProcessEnv): Record<string, string> {
+  const env: Record<string, string> = { CLAUDE_CONFIG_DIR: config.configDir };
+  for (const key of ['PATH', 'HOME', 'TMPDIR', 'LANG', ...(config.inheritEnv ?? [])]) {
+    const value = host[key];
+    if (value !== undefined) env[key] = value;
+  }
+  switch (config.auth.kind) {
+    case 'api_key':
+      env.ANTHROPIC_API_KEY = config.auth.apiKey;
+      break;
+    case 'bedrock':
+      env.CLAUDE_CODE_USE_BEDROCK = '1';
+      env.AWS_REGION = config.auth.region;
+      for (const key of ['AWS_PROFILE', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN']) {
+        const value = host[key];
+        if (value !== undefined) env[key] = value;
+      }
+      break;
+    case 'vertex':
+      env.CLAUDE_CODE_USE_VERTEX = '1';
+      env.ANTHROPIC_VERTEX_PROJECT_ID = config.auth.projectId;
+      env.CLOUD_ML_REGION = config.auth.region;
+      break;
+  }
+  return env;
+}
+
+/** AgentRuntime backed by the Claude Agent SDK. Every tool use, in the lead or a subagent, passes the gate. */
+export class ClaudeSdkRuntime implements AgentRuntime {
+  constructor(private readonly config: ClaudeSdkRuntimeConfig) {}
+
+  async *run({ prompt, cwd, maxTurns, maxUsd, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
+    const mapper = new SdkEventMapper();
+    const controller = new AbortController();
+    const onAbort = (): void => controller.abort();
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    // PreToolUse fires for every tool, including read-only ones that canUseTool never sees.
+    const preToolUse: HookCallback = async (input) => {
+      if (input.hook_event_name !== 'PreToolUse') return {};
+      const decision = await gate({
+        agentId: mapper.agentForTask(input.agent_id),
+        tool: input.tool_name,
+        input: (input.tool_input ?? {}) as Record<string, unknown>,
+      });
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: decision,
+          permissionDecisionReason: decision === 'deny' ? 'Denied by Claude Gather Town permission policy.' : 'Allowed by policy.',
+        },
+      };
+    };
+
+    const options: Options = {
+      cwd,
+      model: this.config.model,
+      maxTurns,
+      maxBudgetUsd: maxUsd,
+      abortController: controller,
+      env: buildRuntimeEnv(this.config, process.env),
+      // Ignore user/project/local Claude settings: runs must not depend on the machine's personal config.
+      settingSources: [],
+      persistSession: false,
+      systemPrompt: { type: 'preset', preset: 'claude_code' },
+      tools: { type: 'preset', preset: 'claude_code' },
+      permissionMode: 'default',
+      hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
+      // Reached only if Claude Code still asks after the hook; decide through the same gate.
+      canUseTool: async (toolName, input, { agentID }) => {
+        const decision = await gate({ agentId: mapper.agentForTask(agentID), tool: toolName, input });
+        return decision === 'allow' ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'Denied by policy.' };
+      },
+    };
+
+    try {
+      for await (const message of query({ prompt, options })) {
+        if (signal.aborted) return;
+        yield* mapper.map(message);
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}

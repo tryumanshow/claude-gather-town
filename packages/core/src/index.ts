@@ -6,3 +6,6 @@ export * from './application/commandHandler.js';
 export * from './adapters/sqliteEventStore.js';
 export * from './adapters/fsPath.js';
 export * from './adapters/replayRuntime.js';
+export * from './adapters/gitWorkspaces.js';
+export * from './adapters/sdkEventMapper.js';
+export * from './adapters/claudeSdkRuntime.js';

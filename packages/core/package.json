@@ -11,7 +11,8 @@
     "lint:deps": "depcruise src --config .dependency-cruiser.cjs"
   },
   "dependencies": {
-    "@theater/protocol": "*"
+    "@theater/protocol": "*",
+    "@anthropic-ai/claude-agent-sdk": "^0.2.69"
   },
   "devDependencies": {
     "dependency-cruiser": "^16.10.4"

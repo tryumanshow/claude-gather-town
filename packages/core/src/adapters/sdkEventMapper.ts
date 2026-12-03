@@ -1,0 +1,121 @@
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { summarizeTool, toolPath } from '../domain/toolSummary.js';
+import type { RuntimeEvent } from '../ports.js';
+import { RuntimeLimitError } from '../ports.js';
+
+export const LEAD_AGENT_ID = 'lead';
+
+const PREVIEW_LIMIT = 500;
+/** Tools that delegate to a subagent rather than act directly. */
+const DELEGATION_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task']);
+
+interface ContentBlock {
+  type: string;
+  text?: string;
+  id?: string;
+  name?: string;
+  input?: Record<string, unknown>;
+  tool_use_id?: string;
+  is_error?: boolean;
+  content?: unknown;
+}
+
+function clip(text: string): string {
+  return text.length > PREVIEW_LIMIT ? `${text.slice(0, PREVIEW_LIMIT)}…` : text;
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((c: { text?: string }) => c.text ?? '').join('\n');
+  return '';
+}
+
+/**
+ * Translates Claude Agent SDK messages into runtime events. SDK types stop here:
+ * nothing outside this adapter sees an SDKMessage.
+ *
+ * A subagent is identified by the tool_use id of the Agent call that spawned it; messages
+ * from inside it carry that id as `parent_tool_use_id`.
+ */
+export class SdkEventMapper {
+  /** SDK task_id → spawning tool_use id, so hook calls from a subagent resolve to the right agent. */
+  private readonly taskToAgent = new Map<string, string>();
+
+  agentForTask(taskId: string | undefined): string {
+    return (taskId && this.taskToAgent.get(taskId)) || LEAD_AGENT_ID;
+  }
+
+  map(message: SDKMessage): RuntimeEvent[] {
+    switch (message.type) {
+      case 'assistant':
+        return this.mapBlocks(message.parent_tool_use_id, message.message.content as ContentBlock[], 'assistant');
+      case 'user':
+        return Array.isArray(message.message.content)
+          ? this.mapBlocks(message.parent_tool_use_id, message.message.content as ContentBlock[], 'user')
+          : [];
+      case 'system':
+        return this.mapSystem(message);
+      case 'result':
+        return this.mapResult(message);
+      default:
+        return [];
+    }
+  }
+
+  private mapBlocks(parentToolUseId: string | null, blocks: ContentBlock[], role: 'assistant' | 'user'): RuntimeEvent[] {
+    const agentId = parentToolUseId ?? LEAD_AGENT_ID;
+    const events: RuntimeEvent[] = [];
+    for (const block of blocks) {
+      if (role === 'assistant' && block.type === 'text' && block.text?.trim()) {
+        events.push({ kind: 'agent_message', agentId, text: block.text.trim() });
+      } else if (role === 'assistant' && block.type === 'tool_use' && block.id && block.name) {
+        const input = block.input ?? {};
+        if (DELEGATION_TOOLS.has(block.name)) {
+          const personaId = typeof input.subagent_type === 'string' ? input.subagent_type : undefined;
+          const description = typeof input.description === 'string' ? input.description : 'subtask';
+          events.push({ kind: 'subagent_spawned', agentId: block.id, parentAgentId: agentId, personaId, description });
+        } else {
+          const filePath = toolPath(input);
+          events.push({
+            kind: 'tool_used',
+            agentId,
+            toolUseId: block.id,
+            tool: block.name,
+            summary: summarizeTool(block.name, input),
+            ...(filePath ? { filePath } : {}),
+          });
+        }
+      } else if (role === 'user' && block.type === 'tool_result' && block.tool_use_id) {
+        events.push({
+          kind: 'tool_result',
+          agentId,
+          toolUseId: block.tool_use_id,
+          isError: block.is_error === true,
+          preview: clip(resultText(block.content).trim()),
+        });
+      }
+    }
+    return events;
+  }
+
+  private mapSystem(message: SDKMessage & { type: 'system' }): RuntimeEvent[] {
+    const m = message as { subtype?: string; task_id?: string; tool_use_id?: string; status?: string };
+    if (m.subtype === 'task_started' && m.task_id && m.tool_use_id) {
+      this.taskToAgent.set(m.task_id, m.tool_use_id);
+    }
+    if (m.subtype === 'task_notification' && m.tool_use_id) {
+      const status = m.status === 'completed' || m.status === 'failed' || m.status === 'stopped' ? m.status : 'failed';
+      return [{ kind: 'subagent_completed', agentId: m.tool_use_id, status }];
+    }
+    return [];
+  }
+
+  private mapResult(message: SDKMessage & { type: 'result' }): RuntimeEvent[] {
+    const usage: RuntimeEvent = { kind: 'usage_updated', turns: message.num_turns, costUsd: message.total_cost_usd };
+    if (message.subtype === 'success') return [usage, { kind: 'finished', summary: message.result.trim() }];
+    if (message.subtype === 'error_max_turns' || message.subtype === 'error_max_budget_usd') {
+      throw new RuntimeLimitError(`The agent hit its ${message.subtype === 'error_max_turns' ? 'turn' : 'cost'} limit.`);
+    }
+    throw new Error(`The agent stopped with ${message.subtype}: ${message.errors.join('; ') || 'no details'}`);
+  }
+}

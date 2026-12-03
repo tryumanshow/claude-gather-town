@@ -18,8 +18,17 @@ export interface AgentRunParams {
   prompt: string;
   cwd: string;
   maxTurns: number;
+  maxUsd: number;
   gate: ToolGate;
   signal: AbortSignal;
+}
+
+/** Thrown by a runtime that stopped because it hit its own turn or cost limit. */
+export class RuntimeLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RuntimeLimitError';
+  }
 }
 
 export interface AgentRuntime {
@@ -32,6 +41,8 @@ export interface EventStore {
   append(runId: string, event: DomainEvent, at: Date): EventEnvelope;
   /** Events of a run with seq > afterSeq, in order. */
   read(runId: string, afterSeq: number): EventEnvelope[];
+  /** Every run that has at least one event. */
+  runIds(): string[];
 }
 
 export interface PreparedWorkspace {
@@ -39,9 +50,23 @@ export interface PreparedWorkspace {
   cwd: string;
 }
 
+export interface FinishWorkspaceParams {
+  runId: string;
+  workspacePath: string;
+  cwd: string;
+  action: 'merge' | 'discard';
+}
+
+export interface FinishWorkspaceResult {
+  outcome: 'merged' | 'discarded' | 'conflict' | 'nothing_to_merge';
+  detail: string;
+}
+
 export interface Workspaces {
   /** Write runs get an isolated worktree; read runs may use the workspace as is. */
   prepare(runId: string, workspacePath: string, mode: RunMode): Promise<PreparedWorkspace>;
+  /** Merge a write run's changes into the workspace, or throw them away. Removes the worktree unless it conflicts. */
+  finish(params: FinishWorkspaceParams): Promise<FinishWorkspaceResult>;
   /** True when `path` resolves inside `base`, following symlinks. */
   isInside(base: string, path: string): boolean;
 }

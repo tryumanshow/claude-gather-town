@@ -60,7 +60,8 @@ export class CommandHandler {
       case 'sync_events':
         return { ok: true, runId: command.runId, events: this.runs.events(command.runId, command.afterSeq) };
       case 'merge_run':
-        return { ok: false, error: 'merge_run is not available yet.' };
+        await this.runs.resolveWorkspace(command.runId, command.action);
+        return { ok: true, runId: command.runId };
     }
   }
 }
