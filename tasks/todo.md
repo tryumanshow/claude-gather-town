@@ -43,11 +43,14 @@
   - [x] `resolveWorkspace` (merge_run), `recoverInterrupted` (비정상 종료 run 마감)
   - [x] 인증: API 키 / Bedrock / Vertex 만, 앱 전용 `CLAUDE_CONFIG_DIR`, env 허용 목록, `settingSources: []`
   - 검증: 테스트 74건 (실제 git 7건 포함). SDK smoke 는 API 키가 없어 skip
-- [ ] P4. Electron 셸 (원칙 1, 2, 3, 9, 10)
-  - [ ] main / preload(contextBridge) / renderer, 포트 제거
-  - [ ] Agent host, PTY host(node-pty) 를 utilityProcess 로 분리
-  - [ ] userData 저장소, safeStorage 키 저장
-  - 검증: 앱 기동, `lsof` 로 리슨 포트 0개 확인, Playwright Electron E2E 1건(fake runtime)
+- [x] P4. Electron 셸 (원칙 1, 3, 10)
+  - [x] `packages/desktop`: main / preload(contextBridge) / 샌드박스 renderer, 네트워크 포트 없음
+  - [x] Agent host (run 1개당 utilityProcess 1개), PTY host (node-pty) 를 utilityProcess 로 분리
+  - [x] userData 에 SQLite 이벤트 저장소·worktree·앱 전용 Claude config, 재시작 시 `recoverInterrupted`
+  - [x] safeStorage 자격 증명 저장 (키체인 없으면 거부, renderer 엔 종류만)
+  - [x] IPC 발신 프레임 검증, CSP, 내비게이션·새 창·webview·권한 요청 차단
+  - [x] Playwright Electron E2E 8건 (replay 런타임) + 포트 0개 검증은 Playwright 없이 직접 실행
+  - 남은 것: renderer 는 아직 placeholder. 게임 클라이언트 이전은 P5
 - [ ] P5. 클라이언트 projection 전환 (원칙 4, 5)
   - [ ] 이벤트 → WorldState projection (순수 함수, 시계·난수 없음)
   - [ ] 연출 계층을 클라이언트로 이동, 서버 대사 풀·`calcWalkDelay` 제거
@@ -117,3 +120,15 @@
   - "고아 worktree 정리" 는 잘못된 요구였음: 재시작 후에도 사용자가 그 작업을 merge 하고 싶을 수 있음 → worktree 는 남기고 run 만 `run_failed` 로 마감
 - 설계 문서 수정: worktree 절차 5단계, 비용 상한 이중화, PreToolUse 게이트, 런타임 격리 절, 이벤트 12종(`workspace_resolved`)
 - 미검증 가정 (smoke 로 확인 필요): 훅 입력의 `agent_id` 가 SDK `task_started.task_id` 와 같다. 다르면 서브에이전트의 권한 요청이 lead 로 귀속된다(판정 자체는 정상).
+
+### P4
+
+- 결과: 단위 79건(+smoke skip 1), E2E 8건, tsc 통과. CI 를 Node 24 로 맞추고 macOS E2E job 추가.
+- 구현 중 발견
+  - Playwright 가 Electron 에 `--inspect=0 --remote-debugging-port=0` 을 넣어서 처음 포트 검사가 실패함 → 직접 spawn 한 앱으로 포트 0 확인, Playwright 쪽은 utility host 만 검사
+  - Playwright 는 기본으로 `--no-sandbox` 도 넣음 → 그대로였다면 샌드박스 없는 renderer 를 테스트하고 있었음. `chromiumSandbox: true` 로 고침
+  - node-pty 1.1.0 tarball 의 `spawn-helper` 에 실행 권한이 없음 (이 머신은 install script 도 막혀 있음) → build 가 chmod
+  - Agent SDK 를 esbuild 번들에 넣으면 CLI 경로를 못 찾음 → external
+  - 기존 CI 는 Node 20/22 였는데 `node:sqlite` 와 실제 런타임(Electron 45 = Node 24) 에 안 맞음
+- 설계 문서 수정: "IPC 경계", "검증 방법의 함정" 절 추가
+- 미검증: Windows/Linux 실기기, 코드 서명. 실제 SDK 경로는 여전히 API 키가 없어 smoke 미실행

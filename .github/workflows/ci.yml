@@ -12,7 +12,8 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [20, 22]
+        # The app runs on Electron 45's bundled Node 24; node:sqlite needs it.
+        node-version: [24]
 
     steps:
       - uses: actions/checkout@v4
@@ -35,8 +36,23 @@ jobs:
       - name: Type check & build (client)
         run: npm run build -w @theater/client
 
+      - name: Type check (core, desktop)
+        run: npx tsc --noEmit -p packages/core && npx tsc --noEmit -p packages/desktop
+
       - name: Unit tests (all packages)
         run: npm test
 
       - name: Dependency direction (hexagonal layers)
         run: npm run lint:deps
+
+  e2e:
+    # Launches the real Electron app (replay runtime, no API key) and checks the IPC-only boundary.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:e2e -w @theater/desktop

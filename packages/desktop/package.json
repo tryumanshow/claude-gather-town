@@ -1,0 +1,24 @@
+{
+  "name": "@theater/desktop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "npm run build && electron .",
+    "rebuild-native": "electron-rebuild -f -w node-pty",
+    "test": "vitest run",
+    "test:e2e": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "@theater/core": "*",
+    "@theater/protocol": "*",
+    "node-pty": "^1.1.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "electron": "^45.6.0"
+  }
+}

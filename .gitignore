@@ -8,3 +8,4 @@ dist/
 .claude/
 bg-seats.json
 *.mp4
+test-results/
