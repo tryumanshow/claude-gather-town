@@ -56,6 +56,10 @@ export class RunService {
     return () => this.listeners.delete(listener);
   }
 
+  runIds(): string[] {
+    return this.deps.store.runIds();
+  }
+
   events(runId: string, afterSeq: number): EventEnvelope[] {
     return this.deps.store.read(runId, afterSeq);
   }

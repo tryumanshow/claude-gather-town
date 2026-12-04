@@ -1,10 +1,6 @@
-import type { Command, CommandEnvelope, EventEnvelope } from '@theater/protocol';
+import type { Command, CommandEnvelope, CommandResult } from '@theater/protocol';
 import { parseCommandEnvelope } from '@theater/protocol';
 import type { RunService } from './runService.js';
-
-export type CommandResult =
-  | { ok: true; runId?: string; events?: EventEnvelope[] }
-  | { ok: false; error: string };
 
 /** How many recent commandIds are remembered for de-duplication. */
 const DEDUP_WINDOW = 512;
@@ -59,6 +55,8 @@ export class CommandHandler {
           : { ok: false, error: `No open permission request ${command.requestId}.` };
       case 'sync_events':
         return { ok: true, runId: command.runId, events: this.runs.events(command.runId, command.afterSeq) };
+      case 'list_runs':
+        return { ok: true, runIds: this.runs.runIds() };
       case 'merge_run':
         await this.runs.resolveWorkspace(command.runId, command.action);
         return { ok: true, runId: command.runId };

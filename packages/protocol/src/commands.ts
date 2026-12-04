@@ -29,6 +29,8 @@ export const Command = z.discriminatedUnion('kind', [
     /** Last seq the renderer holds; the core replies with every later event. 0 = from the start. */
     afterSeq: z.number().int().nonnegative(),
   }),
+  /** Ids of every recorded run, oldest first; the renderer rebuilds its view from them after a restart. */
+  z.strictObject({ kind: z.literal('list_runs') }),
 ]);
 export type Command = z.infer<typeof Command>;
 

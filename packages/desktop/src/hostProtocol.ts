@@ -1,4 +1,4 @@
-import { DomainEvent, PermissionDecision } from '@theater/protocol';
+import { DomainEvent, ModelAuth, PermissionDecision } from '@theater/protocol';
 import { z } from 'zod';
 
 /** Messages between the main process and an agent host utility process. Validated on both ends. */
@@ -10,16 +10,10 @@ const RuntimeEventSchema = z.union([
   z.strictObject({ kind: z.literal('finished'), summary: z.string() }),
 ]);
 
-export const ModelAuthSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('api_key'), apiKey: z.string().min(1) }),
-  z.strictObject({ kind: z.literal('bedrock'), region: z.string().min(1) }),
-  z.strictObject({ kind: z.literal('vertex'), projectId: z.string().min(1), region: z.string().min(1) }),
-]);
-
 export const RuntimeSpecSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('sdk'),
-    auth: ModelAuthSchema,
+    auth: ModelAuth,
     configDir: z.string().min(1),
     model: z.string().optional(),
   }),

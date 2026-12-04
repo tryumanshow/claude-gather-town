@@ -4,6 +4,7 @@ import { EVENT_SCHEMA_VERSION, EventEnvelope } from './events.js';
 
 export * from './commands.js';
 export * from './events.js';
+export * from './renderer.js';
 
 export type ParseResult<T> =
   | { ok: true; value: T }

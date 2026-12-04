@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
-import type { GatherApi } from './ipcContract.js';
+import type { GatherApi } from '@theater/protocol';
 import { CH } from './ipcContract.js';
 
 function subscribe<A extends unknown[]>(channel: string, listener: (...args: A) => void): () => void {

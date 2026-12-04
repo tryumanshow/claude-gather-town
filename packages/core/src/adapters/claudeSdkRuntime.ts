@@ -1,16 +1,8 @@
 import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
+import type { ModelAuth } from '@theater/protocol';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentRunParams, AgentRuntime, RuntimeEvent } from '../ports.js';
 import { SdkEventMapper } from './sdkEventMapper.js';
-
-/**
- * How the runtime authenticates. Consumer claude.ai login (OAuth) is deliberately absent:
- * third-party products may not use it without Anthropic's approval.
- */
-export type ModelAuth =
-  | { kind: 'api_key'; apiKey: string }
-  | { kind: 'bedrock'; region: string }
-  | { kind: 'vertex'; projectId: string; region: string };
 
 export interface ClaudeSdkRuntimeConfig {
   auth: ModelAuth;

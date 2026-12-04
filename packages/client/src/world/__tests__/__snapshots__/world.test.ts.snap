@@ -1,0 +1,39 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`sceneModel > places agents by what they are doing, deterministically 1`] = `
+[
+  {
+    "chatCue": {
+      "seq": 2,
+      "text": "Planning the change.",
+    },
+    "color": "#F39C12",
+    "key": "r1/lead",
+    "label": "Morgan
+Lead",
+    "spriteType": "planner",
+    "state": "acting",
+    "toolCue": null,
+    "x": 656,
+    "y": 144,
+    "zone": "planning",
+  },
+  {
+    "chatCue": null,
+    "color": "#2ECC71",
+    "key": "r1/tu-1",
+    "label": "Jordan",
+    "spriteType": "executor",
+    "state": "waiting",
+    "toolCue": {
+      "description": "Read: src/app.tsx",
+      "filePath": "src/app.tsx",
+      "seq": 4,
+      "tool": "Read",
+    },
+    "x": 656,
+    "y": 720,
+    "zone": "message-center",
+  },
+]
+`;

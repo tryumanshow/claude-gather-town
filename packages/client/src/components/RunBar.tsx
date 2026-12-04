@@ -1,0 +1,43 @@
+import type { RunView } from '../world/worldState.ts';
+import { button, color } from '../ui/theme.ts';
+
+interface Props {
+  workspace: string | null;
+  run: RunView | null;
+  onPickWorkspace: () => void;
+  onCancel: (runId: string) => void;
+  onResolve: (runId: string, action: 'merge' | 'discard') => void;
+}
+
+const STATUS_COLOR = { running: color.warn, completed: color.ok, failed: color.error } as const;
+
+/** Workspace, the focused run's status and budget, and the actions that apply to it right now. */
+export function RunBar({ workspace, run, onPickWorkspace, onCancel, onResolve }: Props) {
+  const needsResolution = run?.mode === 'write' && run.status !== 'running' && (!run.resolution || run.resolution.outcome === 'conflict');
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 12px', borderBottom: `1px solid ${color.border}`, background: color.panel, fontSize: 12 }}>
+      <button onClick={onPickWorkspace} style={button(color.muted)} title={workspace ?? undefined}>
+        📁 {workspace ? workspace.split(/[\\/]/).pop() : 'Pick a workspace'}
+      </button>
+      {run && (
+        <>
+          <span data-testid="run-status" style={{ color: STATUS_COLOR[run.status], fontWeight: 600 }}>
+            {run.status}{run.failure ? ` (${run.failure.reason})` : ''}
+          </span>
+          <span style={{ color: color.muted }}>
+            {run.usage.turns}/{run.budget.maxTurns} turns · ${run.usage.costUsd.toFixed(2)}/${run.budget.maxUsd.toFixed(2)}
+          </span>
+          <span style={{ flex: 1, color: color.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{run.prompt}</span>
+          {run.status === 'running' && <button onClick={() => onCancel(run.runId)} style={button(color.error)}>Cancel</button>}
+          {needsResolution && (
+            <>
+              <button onClick={() => onResolve(run.runId, 'merge')} style={button(color.ok, true)}>Merge changes</button>
+              <button onClick={() => onResolve(run.runId, 'discard')} style={button(color.error)}>Discard</button>
+            </>
+          )}
+          {run.resolution && <span style={{ color: run.resolution.outcome === 'conflict' ? color.error : color.ok }}>{run.resolution.outcome}</span>}
+        </>
+      )}
+    </div>
+  );
+}

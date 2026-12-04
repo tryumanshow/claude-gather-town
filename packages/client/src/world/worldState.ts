@@ -1,0 +1,224 @@
+import type { Budget, DomainEvent, EventEnvelope, RunFailureReason, RunMode } from '@theater/protocol';
+
+/**
+ * The renderer's whole view of the world, derived only from recorded events.
+ * `reduce` is pure: the same events always give the same state, whatever order of arrival
+ * duplicates or replays add (events at or below a run's last seq are ignored).
+ */
+
+export type Activity = 'thinking' | 'talking' | 'researching' | 'coding' | 'running' | 'delegating' | 'waiting' | 'idle';
+export type AgentStatus = 'active' | 'done' | 'failed' | 'stopped';
+
+export interface AgentView {
+  /** `${runId}/${agentId}`; agent ids repeat across runs ('lead'), keys do not. */
+  key: string;
+  runId: string;
+  agentId: string;
+  parentKey: string | null;
+  /** subagent_type the lead asked for; null for the lead. */
+  personaId: string | null;
+  label: string;
+  status: AgentStatus;
+  activity: Activity;
+  /** Order of appearance within the run, used for stable placement. */
+  order: number;
+  lastTool: { seq: number; tool: string; summary: string; filePath?: string } | null;
+  lastMessage: { seq: number; text: string } | null;
+}
+
+export type RunStatus = 'running' | 'completed' | 'failed';
+
+export interface RunView {
+  runId: string;
+  prompt: string;
+  mode: RunMode;
+  workspacePath: string;
+  budget: Budget;
+  startedAt: string;
+  status: RunStatus;
+  summary: string | null;
+  failure: { reason: RunFailureReason; message: string } | null;
+  usage: { turns: number; costUsd: number };
+  resolution: { action: 'merge' | 'discard'; outcome: string; detail: string } | null;
+}
+
+export interface PermissionView {
+  requestId: string;
+  runId: string;
+  agentKey: string;
+  tool: string;
+  summary: string;
+}
+
+export interface LogEntry {
+  runId: string;
+  seq: number;
+  at: string;
+  agentKey: string | null;
+  kind: DomainEvent['kind'];
+  text: string;
+}
+
+export interface WorldState {
+  runs: Readonly<Record<string, RunView>>;
+  /** Run ids in the order their run_started was seen. */
+  runOrder: readonly string[];
+  agents: Readonly<Record<string, AgentView>>;
+  permissions: Readonly<Record<string, PermissionView>>;
+  log: readonly LogEntry[];
+  lastSeq: Readonly<Record<string, number>>;
+}
+
+export const LOG_LIMIT = 500;
+export const LEAD = 'lead';
+
+export const EMPTY_WORLD: WorldState = { runs: {}, runOrder: [], agents: {}, permissions: {}, log: [], lastSeq: {} };
+
+const RESEARCH_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'NotebookRead']);
+const CODING_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+
+export function activityForTool(tool: string): Activity {
+  if (RESEARCH_TOOLS.has(tool)) return 'researching';
+  if (CODING_TOOLS.has(tool)) return 'coding';
+  if (tool === 'Bash') return 'running';
+  return 'thinking';
+}
+
+export const agentKey = (runId: string, agentId: string): string => `${runId}/${agentId}`;
+
+function logText(event: DomainEvent): string {
+  switch (event.kind) {
+    case 'run_started': return `${event.mode === 'write' ? 'Write' : 'Read-only'} run: ${event.prompt}`;
+    case 'agent_message': return event.text;
+    case 'tool_used': return event.summary;
+    case 'tool_result': return event.isError ? `✗ ${event.preview}` : event.preview;
+    case 'subagent_spawned': return `Spawned ${event.personaId ?? 'subagent'}: ${event.description}`;
+    case 'subagent_completed': return `Subagent ${event.status}`;
+    case 'permission_requested': return `Asks to use ${event.summary}`;
+    case 'permission_decided': return `${event.decision === 'allow' ? 'Allowed' : 'Denied'} by ${event.decidedBy}${event.ruleId ? ` (${event.ruleId})` : ''}`;
+    case 'usage_updated': return `${event.turns} turns, $${event.costUsd.toFixed(4)}`;
+    case 'workspace_resolved': return `${event.action} → ${event.outcome}. ${event.detail}`.trim();
+    case 'run_completed': return event.summary;
+    case 'run_failed': return `${event.reason}: ${event.message}`;
+  }
+}
+
+function eventAgentId(event: DomainEvent): string | null {
+  return 'agentId' in event ? event.agentId : null;
+}
+
+function setAgent(state: WorldState, key: string, patch: Partial<AgentView>): WorldState {
+  const current = state.agents[key];
+  if (!current) return state;
+  return { ...state, agents: { ...state.agents, [key]: { ...current, ...patch } } };
+}
+
+function addAgent(state: WorldState, agent: Omit<AgentView, 'order' | 'lastTool' | 'lastMessage'>): WorldState {
+  if (state.agents[agent.key]) return state;
+  const order = Object.values(state.agents).filter((a) => a.runId === agent.runId).length;
+  return { ...state, agents: { ...state.agents, [agent.key]: { ...agent, order, lastTool: null, lastMessage: null } } };
+}
+
+function setRun(state: WorldState, runId: string, patch: Partial<RunView>): WorldState {
+  const current = state.runs[runId];
+  if (!current) return state;
+  return { ...state, runs: { ...state.runs, [runId]: { ...current, ...patch } } };
+}
+
+/** Ends a run: every agent still working stops, and its open prompts close. */
+function endRun(state: WorldState, runId: string, status: AgentStatus): WorldState {
+  const agents = { ...state.agents };
+  for (const agent of Object.values(agents)) {
+    if (agent.runId === runId && agent.status === 'active') agents[agent.key] = { ...agent, status, activity: 'idle' };
+  }
+  const permissions = Object.fromEntries(Object.entries(state.permissions).filter(([, p]) => p.runId !== runId));
+  return { ...state, agents, permissions };
+}
+
+function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): WorldState {
+  const id = eventAgentId(event);
+  const key = id ? agentKey(runId, id) : null;
+
+  switch (event.kind) {
+    case 'run_started': {
+      const next: WorldState = {
+        ...state,
+        runOrder: state.runOrder.includes(runId) ? state.runOrder : [...state.runOrder, runId],
+        runs: {
+          ...state.runs,
+          [runId]: {
+            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget,
+            startedAt: at, status: 'running', summary: null, failure: null, usage: { turns: 0, costUsd: 0 }, resolution: null,
+          },
+        },
+      };
+      return addAgent(next, { key: agentKey(runId, LEAD), runId, agentId: LEAD, parentKey: null, personaId: null, label: 'Lead', status: 'active', activity: 'thinking' });
+    }
+    case 'agent_message':
+      return setAgent(state, key!, { lastMessage: { seq, text: event.text }, activity: 'talking' });
+    case 'tool_used':
+      return setAgent(state, key!, {
+        activity: activityForTool(event.tool),
+        lastTool: { seq, tool: event.tool, summary: event.summary, ...(event.filePath ? { filePath: event.filePath } : {}) },
+      });
+    case 'tool_result':
+      return state;
+    case 'subagent_spawned': {
+      const parentKey = agentKey(runId, event.parentAgentId);
+      const spawned = addAgent(state, {
+        key: key!, runId, agentId: event.agentId, parentKey, personaId: event.personaId ?? null,
+        label: event.personaId ?? 'Subagent', status: 'active', activity: 'thinking',
+      });
+      return setAgent(spawned, parentKey, { activity: 'delegating' });
+    }
+    case 'subagent_completed':
+      return setAgent(state, key!, { status: event.status === 'completed' ? 'done' : event.status, activity: 'idle' });
+    case 'permission_requested':
+      return setAgent(
+        { ...state, permissions: { ...state.permissions, [event.requestId]: { requestId: event.requestId, runId, agentKey: key!, tool: event.tool, summary: event.summary } } },
+        key!,
+        { activity: 'waiting' },
+      );
+    case 'permission_decided': {
+      const prompt = state.permissions[event.requestId];
+      if (!prompt) return state;
+      const { [event.requestId]: _closed, ...permissions } = state.permissions;
+      return setAgent({ ...state, permissions }, prompt.agentKey, { activity: 'thinking' });
+    }
+    case 'usage_updated':
+      return setRun(state, runId, { usage: { turns: event.turns, costUsd: event.costUsd } });
+    case 'workspace_resolved':
+      return setRun(state, runId, { resolution: { action: event.action, outcome: event.outcome, detail: event.detail } });
+    case 'run_completed':
+      return endRun(setRun(state, runId, { status: 'completed', summary: event.summary }), runId, 'done');
+    case 'run_failed':
+      return endRun(setRun(state, runId, { status: 'failed', failure: { reason: event.reason, message: event.message } }), runId, event.reason === 'cancelled' ? 'stopped' : 'failed');
+  }
+}
+
+export function reduce(state: WorldState, envelope: EventEnvelope): WorldState {
+  const { runId, seq, at, event } = envelope;
+  if (seq <= (state.lastSeq[runId] ?? 0)) return state;
+
+  const next = apply(state, envelope);
+  const id = eventAgentId(event);
+  const entry: LogEntry = { runId, seq, at, agentKey: id ? agentKey(runId, id) : null, kind: event.kind, text: logText(event) };
+  const log = next.log.length >= LOG_LIMIT ? [...next.log.slice(next.log.length - LOG_LIMIT + 1), entry] : [...next.log, entry];
+  return { ...next, log, lastSeq: { ...next.lastSeq, [runId]: seq } };
+}
+
+export function project(envelopes: Iterable<EventEnvelope>): WorldState {
+  let state = EMPTY_WORLD;
+  for (const envelope of envelopes) state = reduce(state, envelope);
+  return state;
+}
+
+/** The run the screen is about: the newest running one, else the newest. */
+export function focusRun(state: WorldState): RunView | null {
+  for (let i = state.runOrder.length - 1; i >= 0; i--) {
+    const run = state.runs[state.runOrder[i]!];
+    if (run?.status === 'running') return run;
+  }
+  const last = state.runOrder.at(-1);
+  return last ? (state.runs[last] ?? null) : null;
+}

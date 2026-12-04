@@ -51,11 +51,16 @@
   - [x] IPC 발신 프레임 검증, CSP, 내비게이션·새 창·webview·권한 요청 차단
   - [x] Playwright Electron E2E 8건 (replay 런타임) + 포트 0개 검증은 Playwright 없이 직접 실행
   - 남은 것: renderer 는 아직 placeholder. 게임 클라이언트 이전은 P5
-- [ ] P5. 클라이언트 projection 전환 (원칙 4, 5)
-  - [ ] 이벤트 → WorldState projection (순수 함수, 시계·난수 없음)
-  - [ ] 연출 계층을 클라이언트로 이동, 서버 대사 풀·`calcWalkDelay` 제거
-  - [ ] 캐릭터 ↔ 실제 subagent 1:1, Brain 기본 경로에서 제거, 페르소나 데이터화
-  - 검증: 이벤트 fixture → projection 스냅샷 테스트
+- [x] P5. 클라이언트 투영 (원칙 2, 4)
+  - [x] `world/worldState.ts`: 이벤트 → WorldState 순수 reducer (중복·재생 무시, seq 기반)
+  - [x] `world/sceneModel.ts`: WorldState → 캐릭터 배치·상태·말풍선 순수 함수, 스냅샷 테스트
+  - [x] `world/store.ts`: 구독 먼저 → `list_runs` 로 과거 run 복원, seq 빈칸이면 `sync_events`
+  - [x] 캐릭터 = 실제 에이전트 1:1 (lead + 서브에이전트). 페르소나는 외형·자리 데이터
+  - [x] WorldScene 은 모델과의 차이만 애니메이션. meeting/roster/envelope/가짜 task·질문·속도 UI 삭제
+  - [x] UIScene, ws-client, three.js, monaco, CDN 폰트, 인라인 스크립트 삭제 (CSP 통과)
+  - [x] `start_run` 도 사용자가 고른 워크스페이스만 허용 (main 에서 검사)
+  - [x] 계약 타입(`GatherApi`, `CommandResult`, `ModelAuth`, `AuthStatus`)을 protocol 로 이동
+  - 남은 것: 서버 쪽 Brain·대사 풀·calcWalkDelay 는 앱이 더 이상 실행하지 않음. 파일 삭제는 P6 (서버 통째로)
 - [ ] P6. 정리 + 배포 준비 (원칙 12)
   - [ ] 기존 `packages/server`, `/api/hello`, 미사용 three.js 의존성, `UIScene`, `test-tc.ts` 제거
   - [ ] electron-builder 설정, electron-updater, opt-in 크래시 리포트 + 마스킹
@@ -132,3 +137,16 @@
   - 기존 CI 는 Node 20/22 였는데 `node:sqlite` 와 실제 런타임(Electron 45 = Node 24) 에 안 맞음
 - 설계 문서 수정: "IPC 경계", "검증 방법의 함정" 절 추가
 - 미검증: Windows/Linux 실기기, 코드 서명. 실제 SDK 경로는 여전히 API 키가 없어 smoke 미실행
+
+### P5
+
+- 결과: client 15, core 58(+skip 1), desktop 5, E2E 11 전부 통과. E2E 에 UI 클릭 흐름(자격 증명 → 워크스페이스 → write run → 권한 다이얼로그 → merge) 추가
+- 구현 중 발견
+  - `start_run` 이 renderer 가 준 아무 경로나 받았음 → 터미널과 같은 "고른 폴더만" 규칙을 main 에 추가
+  - `runIds()` 가 `run_id` 정렬이라 UUID 에선 순서가 무작위였음 → rowid(기록 순서)로
+  - 서브에이전트 `completed` 를 화면 상태 `done` 으로 안 바꿔 ✅ 가 안 나왔음 (테스트 기대값도 틀려서 통과했었음, tsc 가 잡음)
+  - Chromium 156 의 `scrollIntoView` 가 Promise 를 반환 → 한 줄 effect 가 화면 전체를 무너뜨림
+  - 캐릭터가 렌더되는데 안 보였음: 카메라 2배 확대 + 플레이어 추적이라 구역 구석 자리는 시야 밖 → 구역 중앙부터 배치. 스크린샷으로만 발견
+- 설계 문서 수정: "화면 투영" 절, "검증 방법의 함정" 에 2건 추가
+- 열린 결정: 카메라가 플레이어를 따라가서 일하는 에이전트가 시야 밖일 수 있음. 전체 보기/에이전트 따라가기 토글은 제품 결정이라 보류
+- 기능 축소: IDE 파일 뷰어(Monaco)와 배경 이미지 업로드는 뺐음. 파일 읽기 IPC 가 없고(원칙상 renderer 는 파일 접근 없음), 배경은 이 단계 범위 밖

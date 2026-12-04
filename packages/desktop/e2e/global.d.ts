@@ -1,4 +1,4 @@
-import type { GatherApi } from '../src/ipcContract.js';
+import type { GatherApi } from '@theater/protocol';
 
 declare global {
   interface Window {

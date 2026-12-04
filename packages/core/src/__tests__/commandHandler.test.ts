@@ -53,3 +53,14 @@ describe('CommandHandler', () => {
     expect(result).toEqual({ ok: false, error: 'Run missing is not active.' });
   });
 });
+
+describe('CommandHandler list_runs', () => {
+  it('lists recorded runs oldest first', async () => {
+    const { service } = makeService([{ kind: 'finished', summary: 'ok' }]);
+    const handler = new CommandHandler(service);
+    const first = await service.start({ prompt: 'a', mode: 'read', workspacePath: WORKSPACE });
+    await first.done;
+    const result = await handler.handle({ commandId: crypto.randomUUID(), command: { kind: 'list_runs' } });
+    expect(result).toEqual({ ok: true, runIds: [first.runId] });
+  });
+});

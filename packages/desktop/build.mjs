@@ -1,4 +1,5 @@
-import { chmodSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { build } from 'esbuild';
@@ -22,3 +23,8 @@ await build({ ...common, entryPoints: ['src/preload.ts'], external: ['electron']
 const ptyDir = dirname(createRequire(import.meta.url).resolve('node-pty/package.json'));
 const spawnHelper = join(ptyDir, 'prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper');
 if (existsSync(spawnHelper)) chmodSync(spawnHelper, 0o755);
+
+// The renderer is the game client, built by Vite and served to the window from dist/renderer.
+execFileSync('npm', ['run', 'build'], { cwd: '../client', stdio: 'inherit' });
+rmSync('dist/renderer', { recursive: true, force: true });
+cpSync('../client/dist', 'dist/renderer', { recursive: true });

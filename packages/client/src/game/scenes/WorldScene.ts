@@ -1,12 +1,11 @@
 import Phaser from 'phaser';
-import { EventBus } from '../../EventBus.ts';
-import { TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, ZONES, AGENT_ROSTER, fromRosterId } from '@theater/shared';
+import { TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, ZONES } from '@theater/shared';
 import type {
-  AgentSpawnPayload, AgentMovePayload, AgentStatePayload,
+  AgentSpawnPayload, AgentMovePayload,
   AgentDespawnPayload, ToolUsePayload, AgentChatPayload,
-  WorldSnapshotPayload, MessageSendPayload, RosterInitPayload,
-  MeetingPhasePayload
 } from '@theater/shared';
+import type { SceneAgent, SceneState } from '../../world/sceneModel.ts';
+import { subscribeScene } from '../../world/sceneFeed.ts';
 import { SpriteGenerator } from '../SpriteGenerator.ts';
 import { TileGenerator } from '../TileGenerator.ts';
 import { FurnitureGenerator } from '../FurnitureGenerator.ts';
@@ -42,18 +41,8 @@ export class WorldScene extends Phaser.Scene {
   private dustCooldown = 0;
   private ambientParticleTimer: Phaser.Time.TimerEvent | null = null;
 
-  // Position emission throttle
-  private lastEmittedX = 0;
-  private lastEmittedY = 0;
-  // Custom background image overlay
-  private customBg: Phaser.GameObjects.Image | null = null;
-  private customBgFill: Phaser.GameObjects.Rectangle | null = null;
-  // Roster agent IDs — protected from despawn
-  private rosterAgentIds: Set<string> = new Set();
-  // Meeting overlay
-  private meetingOverlay: Phaser.GameObjects.Rectangle | null = null;
-  private meetingLabel: Phaser.GameObjects.Text | null = null;
-  private meetingTween: Phaser.Tweens.Tween | null = null;
+  // What the scene currently shows, per agent key; reconcile() animates the difference to the next model.
+  private shown: Map<string, SceneAgent> = new Map();
 
   constructor() {
     super({ key: 'WorldScene' });
@@ -117,59 +106,8 @@ export class WorldScene extends Phaser.Scene {
       window.removeEventListener('focusin', onFocusIn);
       this.ambientParticleTimer?.destroy();
     });
-
-    EventBus.emit('scene-ready', this);
-
-    // Restore background image from IndexedDB
-    import('../../bg-db.ts').then(({ loadBgImage }) => {
-      loadBgImage().then(dataUrl => {
-        if (dataUrl && this.alive) this.applyBackground(dataUrl);
-      }).catch(() => {});
-    });
-
-    // Listen for background image events from React
-    const onBgSet = (dataUrl: string) => { if (this.alive) this.applyBackground(dataUrl); };
-    const onBgClear = () => { if (this.alive) this.clearBackground(); };
-    EventBus.on('bg:set', onBgSet);
-    EventBus.on('bg:clear', onBgClear);
-    this.events.on('shutdown', () => {
-      EventBus.off('bg:set', onBgSet);
-      EventBus.off('bg:clear', onBgClear);
-      this.clearBackground();
-    });
   }
 
-  // ==================== Background image (drag-and-drop) ====================
-
-  private applyBackground(dataUrl: string) {
-    this.clearBackground();
-    const key = 'custom-bg-' + Date.now();
-    this.textures.addBase64(key, dataUrl);
-    this.textures.once('addtexture-' + key, () => {
-      if (!this.alive) return;
-      const worldWidth = MAP_WIDTH * TILE_SIZE;
-      const worldHeight = MAP_HEIGHT * TILE_SIZE;
-
-      // Dark fill covers ALL procedural elements (oversized to handle edge cases)
-      this.customBgFill = this.add.rectangle(
-        worldWidth / 2, worldHeight / 2, worldWidth + 200, worldHeight + 200, 0x0a0a1a,
-      ).setDepth(4.4);
-
-      // Fill mode: stretch to exact world dimensions (no clipping, no black bars)
-      this.customBg = this.add.image(0, 0, key)
-        .setOrigin(0, 0)
-        .setDisplaySize(worldWidth, worldHeight)
-        .setDepth(4.5); // Above all procedural (max depth 4), below characters (5+)
-
-      // Use LINEAR filter so the background renders smoothly (not pixelated by antialias:false)
-      this.customBg.texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
-
-      // Zoom out camera to show entire background (no clipping)
-      this.fitCameraToWorld();
-    });
-  }
-
-  /** Zoom camera so entire world is visible in viewport (contain mode) */
   private fitCameraToWorld() {
     const worldWidth = MAP_WIDTH * TILE_SIZE;
     const worldHeight = MAP_HEIGHT * TILE_SIZE;
@@ -187,48 +125,6 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** Re-fit background on viewport resize */
-  private fitBackgroundToCamera() {
-    if (!this.customBg) return;
-    const worldWidth = MAP_WIDTH * TILE_SIZE;
-    const worldHeight = MAP_HEIGHT * TILE_SIZE;
-
-    this.customBg.setPosition(0, 0);
-    this.customBg.setDisplaySize(worldWidth, worldHeight);
-
-    if (this.customBgFill) {
-      this.customBgFill.setPosition(worldWidth / 2, worldHeight / 2);
-      this.customBgFill.setSize(worldWidth, worldHeight);
-    }
-
-    // Re-fit camera zoom on resize
-    this.fitCameraToWorld();
-  }
-
-  private clearBackground() {
-    if (this.customBg) {
-      const texKey = this.customBg.texture.key;
-      this.customBg.destroy();
-      this.customBg = null;
-      if (this.textures.exists(texKey)) {
-        this.textures.remove(texKey);
-      }
-    }
-    if (this.customBgFill) {
-      this.customBgFill.destroy();
-      this.customBgFill = null;
-    }
-    // Restore default camera: zoom 2x + follow player
-    if (this.player) {
-      const worldWidth = MAP_WIDTH * TILE_SIZE;
-      const worldHeight = MAP_HEIGHT * TILE_SIZE;
-      this.cameras.main.setBounds(0, 0, worldWidth, worldHeight);
-      this.cameras.main.setZoom(2);
-      this.cameras.main.setBackgroundColor(0x000000);
-      this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
-      this.cameras.main.setDeadzone(40, 30);
-    }
-  }
-
   private buildWorld() {
     const T = TILE_SIZE;
 
@@ -796,107 +692,43 @@ export class WorldScene extends Phaser.Scene {
     this.cameras.main.setDeadzone(40, 30);
 
     // Mouse wheel zoom functionality removed to prevent zoom-in/out via scroll
+  }
 
-    // Refit background on resize
-    this.scale.on('resize', () => {
-      if (this.alive) this.fitBackgroundToCamera();
+
+  private setupEventListeners() {
+    const unsubscribe = subscribeScene((model) => { if (this.alive) this.reconcile(model); });
+
+    // Clean up on scene shutdown (React StrictMode double-mount)
+    this.events.on('shutdown', () => {
+      unsubscribe();
     });
   }
 
-  // Player chat bubble (reused for cleanup)
-  private playerChatBubble: Phaser.GameObjects.Container | null = null;
-  private playerChatTimer: Phaser.Time.TimerEvent | null = null;
-
-  private setupEventListeners() {
-    // Named handlers with alive guard (prevents access to destroyed game objects)
-    const guard = () => this.alive;
-    const handlers = {
-      chat: (text: string) => { if (guard()) this.showPlayerChat(text); },
-      spawn: (p: AgentSpawnPayload) => { if (guard()) this.spawnAgent(p); },
-      move: (p: AgentMovePayload) => { if (guard()) this.moveAgent(p); },
-      state: (p: AgentStatePayload) => { if (guard()) this.updateAgentState(p); },
-      tool: (p: ToolUsePayload) => { if (guard()) this.showToolUse(p); },
-      agentChat: (p: AgentChatPayload) => { if (guard()) this.showChat(p); },
-      despawn: (p: AgentDespawnPayload) => { if (guard()) this.despawnAgent(p); },
-      message: (p: MessageSendPayload) => { if (guard()) this.showMessageEnvelope(p); },
-      meeting: (p: MeetingPhasePayload) => { if (guard()) this.handleMeetingPhase(p); },
-      snapshot: (p: WorldSnapshotPayload) => {
-        if (!guard()) return;
-        for (const [, agent] of this.agents) {
-          if (agent.chatBubble) agent.chatBubble.destroy();
-          agent.container.destroy();
-        }
-        this.agents.clear();
-        for (const a of p.agents) {
-          this.spawnAgent({
-            agentId: a.id, agentType: a.type, role: a.role,
-            displayName: a.displayName, color: a.color,
-            x: a.x, y: a.y, parentId: a.parentId, teamId: a.teamId,
-          });
-        }
-      },
-    };
-
-    // Roster init handler — spawn persistent agents at home zones
-    const rosterInit = (p: RosterInitPayload) => {
-      if (!guard()) return;
-      // Build lookup map: rosterId -> { seatX, seatY }
-      const seatMap = new Map<string, { seatX: number; seatY: number }>();
-      for (const ra of AGENT_ROSTER) {
-        seatMap.set(ra.id, { seatX: ra.seatX, seatY: ra.seatY });
+  /** Brings the scene from what it shows to `model`. Animations only; the model decides everything. */
+  private reconcile(model: readonly SceneAgent[]) {
+    const next = new Map(model.map((a) => [a.key, a]));
+    for (const key of this.shown.keys()) {
+      if (!next.has(key)) {
+        this.despawnAgent({ agentId: key, reason: 'completed' });
+        this.shown.delete(key);
       }
-
-      for (const ra of p.agents) {
-        this.rosterAgentIds.add(ra.id);
-        if (!this.agents.has(ra.id)) {
-          // Use seat coordinates from AGENT_ROSTER for precise chair placement
-          const rosterIdClean = fromRosterId(ra.id);
-          const seat = seatMap.get(rosterIdClean);
-          const x = seat ? seat.seatX * TILE_SIZE + TILE_SIZE / 2 : 500;
-          const y = seat ? seat.seatY * TILE_SIZE + TILE_SIZE / 2 : 400;
-          this.spawnAgent({
-            agentId: ra.id,
-            agentType: ra.agentType,
-            role: ra.role,
-            displayName: `${ra.name}\n${ra.role}`,
-            color: ra.color,
-            x, y,
-          });
-          // Roster agents always fully visible
-          const agent = this.agents.get(ra.id);
-          if (agent) {
-            agent.container.setAlpha(1.0);
-          }
-        }
+    }
+    for (const agent of model) {
+      const before = this.shown.get(agent.key);
+      if (!before) {
+        this.spawnAgent({ agentId: agent.key, agentType: agent.spriteType, role: '', displayName: agent.label, color: agent.color, x: agent.x, y: agent.y });
+      } else if (before.x !== agent.x || before.y !== agent.y) {
+        this.moveAgent({ agentId: agent.key, targetX: agent.x, targetY: agent.y, targetZone: agent.zone ?? 'spawn', path: [] });
       }
-    };
-
-    EventBus.on('player:chat', handlers.chat);
-    EventBus.on('ws:agent:spawn', handlers.spawn);
-    EventBus.on('ws:agent:move', handlers.move);
-    EventBus.on('ws:agent:state', handlers.state);
-    EventBus.on('ws:agent:tool', handlers.tool);
-    EventBus.on('ws:agent:chat', handlers.agentChat);
-    EventBus.on('ws:agent:despawn', handlers.despawn);
-    EventBus.on('ws:message:send', handlers.message);
-    EventBus.on('ws:world:snapshot', handlers.snapshot);
-    EventBus.on('ws:meeting:phase', handlers.meeting);
-    EventBus.on('ws:roster:init', rosterInit);
-
-    // Clean up EventBus listeners on scene shutdown (React StrictMode double-mount)
-    this.events.on('shutdown', () => {
-      EventBus.off('player:chat', handlers.chat);
-      EventBus.off('ws:agent:spawn', handlers.spawn);
-      EventBus.off('ws:agent:move', handlers.move);
-      EventBus.off('ws:agent:state', handlers.state);
-      EventBus.off('ws:agent:tool', handlers.tool);
-      EventBus.off('ws:agent:chat', handlers.agentChat);
-      EventBus.off('ws:agent:despawn', handlers.despawn);
-      EventBus.off('ws:message:send', handlers.message);
-      EventBus.off('ws:world:snapshot', handlers.snapshot);
-      EventBus.off('ws:meeting:phase', handlers.meeting);
-      EventBus.off('ws:roster:init', rosterInit);
-    });
+      if (before?.state !== agent.state) this.updateAgentState({ agentId: agent.key, state: agent.state });
+      if (agent.toolCue && before?.toolCue?.seq !== agent.toolCue.seq) {
+        this.showToolUse({ agentId: agent.key, tool: agent.toolCue.tool as ToolUsePayload['tool'], description: agent.toolCue.description, duration: 1500, filePath: agent.toolCue.filePath });
+      }
+      if (agent.chatCue && before?.chatCue?.seq !== agent.chatCue.seq) {
+        this.showChat({ agentId: agent.key, text: agent.chatCue.text });
+      }
+      this.shown.set(agent.key, agent);
+    }
   }
 
   private spawnAgent(payload: AgentSpawnPayload) {
@@ -1034,20 +866,9 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
-  private updateAgentState(payload: AgentStatePayload) {
+  private updateAgentState(payload: { agentId: string; state: SceneState }) {
     const agent = this.agents.get(payload.agentId);
     if (!agent) return;
-
-    // Roster agent alpha: always full regardless of state
-    if (this.rosterAgentIds.has(payload.agentId)) {
-      const targetAlpha = 1.0;
-      this.tweens.add({
-        targets: agent.container,
-        alpha: targetAlpha,
-        duration: 300,
-        ease: 'Sine.easeOut',
-      });
-    }
 
     // State-change visual ring pulse
     const stateColors: Record<string, number> = {
@@ -1087,6 +908,9 @@ export class WorldScene extends Phaser.Scene {
       case 'communicating':
         agent.stateIcon.setText('💬');
         break;
+      case 'waiting':
+        agent.stateIcon.setText('✋');
+        break;
       case 'completed':
         agent.stateIcon.setText('✅');
         this.createSparkles(agent.container.x, agent.container.y, 0x2ecc71);
@@ -1106,105 +930,6 @@ export class WorldScene extends Phaser.Scene {
       case 'failed':
         agent.stateIcon.setText('❌');
         break;
-      case 'gathering':
-        agent.stateIcon.setText('📍');
-        this.createSpawnRing(agent.container.x, agent.container.y, 0x9B59B6);
-        break;
-      case 'discussing':
-        agent.stateIcon.setText('💬');
-        this.tweens.add({
-          targets: agent.stateIcon,
-          y: -32, alpha: 1,
-          duration: 400,
-          yoyo: true,
-          repeat: 1,
-          hold: 500,
-        });
-        break;
-    }
-  }
-
-  private handleMeetingPhase(payload: MeetingPhasePayload) {
-    const zone = ZONES.find(z => z.name === payload.zone);
-    if (!zone) return;
-
-    const x = zone.x * TILE_SIZE;
-    const y = zone.y * TILE_SIZE;
-    const w = zone.width * TILE_SIZE;
-    const h = zone.height * TILE_SIZE;
-
-    switch (payload.phase) {
-      case 'gather': {
-        // Create purple overlay on planning zone
-        if (this.meetingOverlay) this.meetingOverlay.destroy();
-        if (this.meetingLabel) this.meetingLabel.destroy();
-        if (this.meetingTween) this.meetingTween.destroy();
-
-        this.meetingOverlay = this.add.rectangle(
-          x + w / 2, y + h / 2, w, h, 0x9B59B6, 0.15
-        ).setDepth(5);
-
-        this.meetingTween = this.tweens.add({
-          targets: this.meetingOverlay,
-          alpha: { from: 0.1, to: 0.25 },
-          duration: 800,
-          yoyo: true,
-          repeat: -1,
-          ease: 'Sine.easeInOut',
-        });
-        break;
-      }
-      case 'discuss': {
-        // Strengthen glow, add label
-        if (this.meetingOverlay) {
-          this.meetingOverlay.setFillStyle(0x9B59B6, 0.25);
-        }
-        this.meetingLabel = this.add.text(
-          x + w / 2, y - 10,
-          '💬 Meeting',
-          { fontSize: '14px', color: '#E91E63', fontStyle: 'bold' }
-        ).setOrigin(0.5).setDepth(10);
-
-        this.tweens.add({
-          targets: this.meetingLabel,
-          y: y - 14,
-          duration: 1000,
-          yoyo: true,
-          repeat: -1,
-          ease: 'Sine.easeInOut',
-        });
-        break;
-      }
-      case 'disperse': {
-        // Fade out overlay and label
-        if (this.meetingOverlay) {
-          this.tweens.add({
-            targets: this.meetingOverlay,
-            alpha: 0,
-            duration: 500,
-            onComplete: () => {
-              this.meetingOverlay?.destroy();
-              this.meetingOverlay = null;
-            },
-          });
-        }
-        if (this.meetingTween) {
-          this.meetingTween.destroy();
-          this.meetingTween = null;
-        }
-        if (this.meetingLabel) {
-          this.tweens.add({
-            targets: this.meetingLabel,
-            alpha: 0,
-            duration: 400,
-            onComplete: () => {
-              this.meetingLabel?.destroy();
-              this.meetingLabel = null;
-            },
-          });
-        }
-        break;
-      }
     }
   }
 
@@ -1253,52 +978,6 @@ export class WorldScene extends Phaser.Scene {
           onComplete: () => toolText.destroy(),
         });
       },
-    });
-  }
-
-  private showPlayerChat(text: string) {
-    // Clean up previous bubble
-    if (this.playerChatBubble) {
-      this.playerChatBubble.destroy();
-      this.playerChatBubble = null;
-    }
-    if (this.playerChatTimer) {
-      this.playerChatTimer.destroy();
-      this.playerChatTimer = null;
-    }
-
-    const dom = this.createDomBubble(text, '#f9a825');
-    // Override style for player (yellow tint)
-    (dom.node as HTMLElement).style.background = 'rgba(255,249,196,0.97)';
-    dom.setPosition(this.player.x, this.player.y - 55);
-    dom.setDepth(35);
-    dom.setAlpha(0);
-
-    const bubble = this.add.container(0, 0, [dom]);
-    bubble.setDepth(35);
-
-    this.tweens.add({
-      targets: dom,
-      alpha: 1,
-      y: dom.y - 5,
-      duration: 150,
-    });
-
-    this.playerChatBubble = bubble;
-
-    this.playerChatTimer = this.time.delayedCall(3000, () => {
-      if (this.playerChatBubble && this.playerChatBubble.list.length > 0) {
-        const fadeDom = this.playerChatBubble.list[0] as Phaser.GameObjects.DOMElement;
-        this.tweens.add({
-          targets: fadeDom,
-          alpha: 0,
-          duration: 300,
-          onComplete: () => {
-            this.playerChatBubble?.destroy();
-            this.playerChatBubble = null;
-          },
-        });
-      }
     });
   }
 
@@ -1393,20 +1072,6 @@ export class WorldScene extends Phaser.Scene {
     const agent = this.agents.get(payload.agentId);
     if (!agent) return;
 
-    // Roster agents never despawn — stay fully visible
-    if (this.rosterAgentIds.has(payload.agentId)) {
-      if (agent.chatTimer) {
-        agent.chatTimer.destroy();
-        agent.chatTimer = null;
-      }
-      if (agent.chatBubble) {
-        agent.chatBubble.destroy();
-        agent.chatBubble = null;
-      }
-      agent.container.setAlpha(1.0);
-      return;
-    }
-
     // Cancel any active chat timer to prevent dangling callbacks
     if (agent.chatTimer) {
       agent.chatTimer.destroy();
@@ -1440,35 +1105,6 @@ export class WorldScene extends Phaser.Scene {
           this.agents.delete(payload.agentId);
         },
       });
-    });
-  }
-
-  private showMessageEnvelope(payload: MessageSendPayload) {
-    const from = this.agents.get(payload.fromId);
-    const to = this.agents.get(payload.toId);
-    if (!from || !to) return;
-
-    const envelope = this.add.text(
-      from.container.x, from.container.y - 20,
-      '📧', { fontSize: '18px' }
-    );
-    envelope.setOrigin(0.5);
-    envelope.setDepth(25);
-
-    this.tweens.add({
-      targets: envelope,
-      x: to.container.x,
-      y: to.container.y - 20,
-      duration: 500,
-      ease: 'Power2',
-      onComplete: () => {
-        this.tweens.add({
-          targets: envelope,
-          alpha: 0, scaleX: 1.5, scaleY: 1.5,
-          duration: 200,
-          onComplete: () => envelope.destroy(),
-        });
-      },
     });
   }
 
@@ -1600,19 +1236,6 @@ export class WorldScene extends Phaser.Scene {
       const dirFrameMap: Record<string, number> = { down: 1, left: 4, right: 7, up: 10 };
       this.playerSprite.stop();
       this.playerSprite.setFrame(dirFrameMap[this.playerDir] ?? 1);
-    }
-
-    // === Emit player position (only when changed, avoids 60fps overhead) ===
-    if (this.player.x !== this.lastEmittedX || this.player.y !== this.lastEmittedY) {
-      this.lastEmittedX = this.player.x;
-      this.lastEmittedY = this.player.y;
-      EventBus.emit('player:position', { x: this.player.x, y: this.player.y });
-    }
-
-    // === Update player chat bubble position ===
-    if (this.playerChatBubble && this.playerChatBubble.list.length > 0) {
-      const dom = this.playerChatBubble.list[0] as Phaser.GameObjects.DOMElement;
-      dom.setPosition(this.player.x, this.player.y - 55);
     }
 
     // === Player depth (only update when Y changes) ===

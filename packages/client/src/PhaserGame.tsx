@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Phaser from 'phaser';
 import { WorldScene } from './game/scenes/WorldScene.ts';
-import { UIScene } from './game/scenes/UIScene.ts';
 
 export function PhaserGame() {
   const gameRef = useRef<Phaser.Game | null>(null);
@@ -25,7 +24,7 @@ export function PhaserGame() {
           mode: Phaser.Scale.RESIZE,
           autoCenter: Phaser.Scale.CENTER_BOTH,
         },
-        scene: [WorldScene, UIScene],
+        scene: [WorldScene],
       };
 
       gameRef.current = new Phaser.Game(config);

@@ -1,0 +1,128 @@
+import type { DomainEvent, EventEnvelope } from '@theater/protocol';
+import { describe, expect, it } from 'vitest';
+import { LEAD_PERSONA_ID, PERSONAS, sceneModel, zoneSlot } from '../sceneModel.ts';
+import { EMPTY_WORLD, LOG_LIMIT, focusRun, project, reduce } from '../worldState.ts';
+
+const BUDGET = { maxTurns: 10, maxUsd: 1, timeoutMs: 1000 };
+
+/** Builds envelopes for one run, numbering seq from 1 with a fixed clock. */
+function run(runId: string, events: DomainEvent[]): EventEnvelope[] {
+  return events.map((event, i) => ({ schemaVersion: 1, runId, seq: i + 1, at: `2026-01-01T00:00:${String(i).padStart(2, '0')}.000Z`, event }));
+}
+
+const started = (mode: 'read' | 'write' = 'write'): DomainEvent => ({ kind: 'run_started', prompt: 'Add a login page', mode, workspacePath: '/repo', cwd: '/wt/r1', budget: BUDGET });
+
+/** A lead that delegates to one subagent, which reads, asks permission for Bash, then finishes. */
+const story: DomainEvent[] = [
+  started(),
+  { kind: 'agent_message', agentId: 'lead', text: 'Planning the change.' },
+  { kind: 'subagent_spawned', agentId: 'tu-1', parentAgentId: 'lead', personaId: 'jordan', description: 'Build the form' },
+  { kind: 'tool_used', agentId: 'tu-1', toolUseId: 't1', tool: 'Read', summary: 'Read: src/app.tsx', filePath: 'src/app.tsx' },
+  { kind: 'permission_requested', requestId: 'p1', agentId: 'tu-1', tool: 'Bash', summary: 'Bash: npm test' },
+];
+
+describe('reduce', () => {
+  it('builds agents, prompts and log from events only', () => {
+    const state = project(run('r1', story));
+    expect(Object.keys(state.agents)).toEqual(['r1/lead', 'r1/tu-1']);
+    expect(state.agents['r1/lead']).toMatchObject({ activity: 'delegating', lastMessage: { seq: 2, text: 'Planning the change.' } });
+    expect(state.agents['r1/tu-1']).toMatchObject({ parentKey: 'r1/lead', personaId: 'jordan', activity: 'waiting', lastTool: { seq: 4, tool: 'Read' } });
+    expect(state.permissions).toEqual({ p1: { requestId: 'p1', runId: 'r1', agentKey: 'r1/tu-1', tool: 'Bash', summary: 'Bash: npm test' } });
+    expect(state.log.map((l) => l.kind)).toEqual(story.map((e) => e.kind));
+  });
+
+  it('ignores duplicates and replays, so a resync cannot double-apply', () => {
+    const envelopes = run('r1', story);
+    const once = project(envelopes);
+    expect(project([...envelopes, ...envelopes, envelopes[1]!])).toEqual(once);
+  });
+
+  it('closes prompts and stops agents when the run ends', () => {
+    const state = project(run('r1', [...story, { kind: 'run_failed', reason: 'cancelled', message: 'Cancelled by user.' }]));
+    expect(state.permissions).toEqual({});
+    expect(state.runs.r1).toMatchObject({ status: 'failed', failure: { reason: 'cancelled' } });
+    expect(Object.values(state.agents).map((a) => [a.status, a.activity])).toEqual([['stopped', 'idle'], ['stopped', 'idle']]);
+  });
+
+  it('keeps a subagent that finished as done while the lead goes on', () => {
+    const state = project(run('r1', [...story, { kind: 'subagent_completed', agentId: 'tu-1', status: 'completed' }]));
+    expect(state.agents['r1/tu-1']).toMatchObject({ status: 'done', activity: 'idle' });
+    expect(state.agents['r1/lead']?.status).toBe('active');
+    expect(sceneModel(state)[1]).toMatchObject({ zone: null, state: 'completed' });
+  });
+
+  it('records usage, merge outcome and keeps the log bounded', () => {
+    let state = project(run('r1', [
+      started(),
+      { kind: 'usage_updated', turns: 4, costUsd: 0.31 },
+      { kind: 'run_completed', summary: 'Done.' },
+      { kind: 'workspace_resolved', action: 'merge', outcome: 'merged', detail: 'Merged 1 commit(s).' },
+    ]));
+    expect(state.runs.r1).toMatchObject({ status: 'completed', summary: 'Done.', usage: { turns: 4, costUsd: 0.31 }, resolution: { outcome: 'merged' } });
+
+    for (let seq = 5; seq < 5 + LOG_LIMIT; seq++) {
+      state = reduce(state, { schemaVersion: 1, runId: 'r1', seq, at: '2026-01-01T00:00:00.000Z', event: { kind: 'usage_updated', turns: seq, costUsd: 0 } });
+    }
+    expect(state.log).toHaveLength(LOG_LIMIT);
+    expect(state.log.at(-1)?.seq).toBe(4 + LOG_LIMIT);
+  });
+
+  it('focuses the newest running run, else the newest run', () => {
+    const state = project([
+      ...run('a', [started(), { kind: 'run_completed', summary: 'x' }]),
+      ...run('b', [started()]),
+      ...run('c', [started(), { kind: 'run_completed', summary: 'y' }]),
+    ]);
+    expect(focusRun(state)?.runId).toBe('b');
+    expect(focusRun(EMPTY_WORLD)).toBeNull();
+  });
+});
+
+describe('sceneModel', () => {
+  it('places agents by what they are doing, deterministically', () => {
+    const scene = sceneModel(project(run('r1', story)));
+    expect(scene).toMatchSnapshot();
+    expect(sceneModel(project(run('r1', story)))).toEqual(scene);
+  });
+
+  it('gives the lead the lead persona and a subagent the persona it asked for', () => {
+    const [lead, sub] = sceneModel(project(run('r1', story)));
+    expect(lead?.label.startsWith(PERSONAS.find((p) => p.id === LEAD_PERSONA_ID)!.name)).toBe(true);
+    expect(sub?.label).toBe(PERSONAS.find((p) => p.id === 'jordan')!.name);
+    expect(sub).toMatchObject({ zone: 'message-center', state: 'waiting', chatCue: null, toolCue: { seq: 4, tool: 'Read' } });
+  });
+
+  it('never gives two agents the same persona, even when they ask for the same one', () => {
+    const events: DomainEvent[] = [started()];
+    for (let i = 0; i < PERSONAS.length + 2; i++) {
+      events.push({ kind: 'subagent_spawned', agentId: `s${i}`, parentAgentId: 'lead', personaId: 'general-purpose', description: 'x' });
+    }
+    const labels = sceneModel(project(run('r1', events))).slice(0, PERSONAS.length).map((a) => a.label.split('\n')[0]);
+    expect(new Set(labels).size).toBe(PERSONAS.length);
+  });
+
+  it('sends finished agents back to their desks', () => {
+    const scene = sceneModel(project(run('r1', [...story, { kind: 'run_completed', summary: 'ok' }])));
+    expect(scene.map((a) => [a.zone, a.state])).toEqual([[null, 'completed'], [null, 'completed']]);
+  });
+
+  it('spreads agents sharing a zone over distinct spots', () => {
+    expect(zoneSlot('research-lab', 0)).not.toEqual(zoneSlot('research-lab', 1));
+  });
+});
+
+describe('zoneSlot', () => {
+  it('starts at the middle of the zone and never leaves it', () => {
+    const first = zoneSlot('code-workshop', 0);
+    // code-workshop spans tiles x 1..19, y 8..16 (32 px tiles): its middle is near (320, 384).
+    expect(Math.abs(first.x - 320)).toBeLessThanOrEqual(48);
+    expect(Math.abs(first.y - 384)).toBeLessThanOrEqual(48);
+    for (let i = 0; i < 40; i++) {
+      const { x, y } = zoneSlot('code-workshop', i);
+      expect(x).toBeGreaterThan(32);
+      expect(x).toBeLessThan(19 * 32);
+      expect(y).toBeGreaterThan(8 * 32);
+      expect(y).toBeLessThan(16 * 32);
+    }
+  });
+});

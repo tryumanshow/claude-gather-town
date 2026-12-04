@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import type { ModelAuth } from '@theater/core';
-import { ModelAuthSchema } from './hostProtocol.js';
+import type { AuthStatus } from '@theater/protocol';
+import { ModelAuth } from '@theater/protocol';
 
 /** The subset of Electron's safeStorage this store needs; injectable for tests. */
 export interface SafeStorageLike {
@@ -10,8 +10,6 @@ export interface SafeStorageLike {
   encryptString(plain: string): Buffer;
   decryptString(encrypted: Buffer): string;
 }
-
-export type AuthStatus = { configured: false } | { configured: true; kind: ModelAuth['kind'] };
 
 /**
  * Model credentials encrypted with the OS keychain (Electron safeStorage).
@@ -34,7 +32,7 @@ export class SecretStore {
   }
 
   save(auth: ModelAuth): void {
-    const valid = ModelAuthSchema.parse(auth);
+    const valid = ModelAuth.parse(auth);
     this.assertSecure();
     writeFileSync(this.file, this.safeStorage.encryptString(JSON.stringify(valid)), { mode: 0o600 });
   }
@@ -42,7 +40,7 @@ export class SecretStore {
   load(): ModelAuth | null {
     if (!existsSync(this.file)) return null;
     this.assertSecure();
-    const parsed = ModelAuthSchema.safeParse(JSON.parse(this.safeStorage.decryptString(readFileSync(this.file))));
+    const parsed = ModelAuth.safeParse(JSON.parse(this.safeStorage.decryptString(readFileSync(this.file))));
     return parsed.success ? parsed.data : null;
   }
 

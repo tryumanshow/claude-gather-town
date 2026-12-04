@@ -92,8 +92,9 @@ export class SqliteEventStore implements EventStore {
     );
   }
 
+  /** Run ids in the order their first event was recorded (rowid grows with each append). */
   runIds(): string[] {
-    const rows = this.db.prepare('SELECT DISTINCT run_id FROM events ORDER BY run_id').all() as Array<{ run_id: string }>;
+    const rows = this.db.prepare('SELECT run_id FROM events GROUP BY run_id ORDER BY MIN(rowid)').all() as Array<{ run_id: string }>;
     return rows.map((r) => r.run_id);
   }
 

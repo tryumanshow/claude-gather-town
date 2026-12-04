@@ -8,16 +8,16 @@ import { pathToFileURL } from 'node:url';
 import type { IpcMainEvent, IpcMainInvokeEvent, UtilityProcess } from 'electron';
 import { BrowserWindow, app, dialog, ipcMain, safeStorage, session, utilityProcess } from 'electron';
 import type { ReplayStep } from '@theater/core';
+import { ModelAuth } from '@theater/protocol';
 import { CommandHandler, DEFAULT_POLICY, GitWorkspaces, RunService, SqliteEventStore } from '@theater/core';
 import type { RuntimeSpec } from './hostProtocol.js';
-import { ModelAuthSchema } from './hostProtocol.js';
 import { CH } from './ipcContract.js';
 import { SecretStore } from './secretStore.js';
 import { UtilityProcessRuntime } from './utilityRuntime.js';
 
 const DEFAULT_BUDGET = { maxTurns: 40, maxUsd: 5, timeoutMs: 30 * 60_000 };
 const PERMISSION_TIMEOUT_MS = 5 * 60_000;
-const RENDERER_DIR = process.env.GATHER_RENDERER_DIR ?? join(__dirname, '..', 'renderer');
+const RENDERER_DIR = join(__dirname, 'renderer');
 const RENDERER_URL = pathToFileURL(join(RENDERER_DIR, 'index.html')).href;
 
 /**
@@ -133,10 +133,20 @@ async function main(): Promise<void> {
   const pickedWorkspaces = new Set<string>();
   const pty = startPtyHost(send);
 
-  handle(CH.command, (envelope) => commands.handle(envelope));
+  const isPicked = (path: unknown): boolean =>
+    typeof path === 'string' && [...pickedWorkspaces].some((w) => workspaces.isInside(w, path));
+
+  handle(CH.command, (envelope) => {
+    // A run may only target a folder the user chose in the OS dialog, never a path the renderer made up.
+    const command = (envelope as { command?: { kind?: unknown; workspacePath?: unknown } } | null)?.command;
+    if (command?.kind === 'start_run' && !isPicked(command.workspacePath)) {
+      return { ok: false, error: 'Runs can only target a workspace you picked.' };
+    }
+    return commands.handle(envelope);
+  });
   handle(CH.authStatus, () => secrets.status());
   handle(CH.authSet, (auth) => {
-    secrets.save(ModelAuthSchema.parse(auth));
+    secrets.save(ModelAuth.parse(auth));
     return secrets.status();
   });
   handle(CH.pickWorkspace, async () => {
@@ -146,7 +156,7 @@ async function main(): Promise<void> {
     return picked;
   });
   handle(CH.termOpen, (cwd, cols, rows) => {
-    if (typeof cwd !== 'string' || ![...pickedWorkspaces].some((w) => workspaces.isInside(w, cwd))) {
+    if (!isPicked(cwd)) {
       throw new Error('The terminal can only open inside a workspace you picked.');
     }
     const id = crypto.randomUUID();

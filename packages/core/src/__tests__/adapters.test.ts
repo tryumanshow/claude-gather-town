@@ -18,6 +18,15 @@ describe('SqliteEventStore', () => {
     expect(store.read('a', 1).map((e) => e.seq)).toEqual([2]);
   });
 
+  it('lists runs in the order they started, not by id', () => {
+    const store = new SqliteEventStore(':memory:');
+    const done = { kind: 'run_completed', summary: 'ok' } as const;
+    store.append('zzz', done, new Date());
+    store.append('aaa', done, new Date());
+    store.append('zzz', done, new Date());
+    expect(store.runIds()).toEqual(['zzz', 'aaa']);
+  });
+
   it('refuses UPDATE and DELETE at the database level', () => {
     const store = new SqliteEventStore(':memory:');
     store.append('a', { kind: 'run_completed', summary: '' }, at);

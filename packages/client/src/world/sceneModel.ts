@@ -1,0 +1,148 @@
+import type { AgentType, ZoneName } from '@theater/shared';
+import { AGENT_ROSTER, TILE_SIZE, ZONES } from '@theater/shared';
+import type { Activity, AgentView, WorldState } from './worldState.ts';
+import { focusRun } from './worldState.ts';
+
+/**
+ * What the game scene should show, derived from WorldState with no clock or randomness.
+ * The scene compares this with what it shows and animates the difference; it decides nothing.
+ */
+
+export type SceneState = 'thinking' | 'acting' | 'communicating' | 'waiting' | 'completed' | 'failed' | 'idle';
+
+export interface SceneAgent {
+  key: string;
+  label: string;
+  color: string;
+  spriteType: AgentType;
+  x: number;
+  y: number;
+  /** null when the agent sits at its own desk. */
+  zone: ZoneName | null;
+  state: SceneState;
+  /** Changes (by seq) whenever the agent uses a tool; the scene shows a short cue. */
+  toolCue: { seq: number; tool: string; description: string; filePath?: string } | null;
+  chatCue: { seq: number; text: string } | null;
+}
+
+export interface Persona {
+  id: string;
+  name: string;
+  role: string;
+  agentType: AgentType;
+  color: string;
+  seat: { x: number; y: number };
+}
+
+/** Personas are data: appearance and desk only. Who an agent is comes from the event log, not from here. */
+export const PERSONAS: readonly Persona[] = AGENT_ROSTER.map((r) => ({
+  id: r.id, name: r.name, role: r.role, agentType: r.agentType, color: r.color, seat: { x: r.seatX, y: r.seatY },
+}));
+export const LEAD_PERSONA_ID = 'morgan';
+
+const ZONE_FOR_ACTIVITY: Partial<Record<Activity, ZoneName>> = {
+  researching: 'research-lab',
+  coding: 'code-workshop',
+  running: 'tool-forge',
+  waiting: 'message-center',
+  delegating: 'planning',
+};
+
+function sceneState(agent: AgentView): SceneState {
+  if (agent.status === 'done') return 'completed';
+  if (agent.status === 'failed') return 'failed';
+  if (agent.status === 'stopped') return 'idle';
+  switch (agent.activity) {
+    case 'talking': return 'communicating';
+    case 'waiting': return 'waiting';
+    case 'researching':
+    case 'coding':
+    case 'running':
+    case 'delegating': return 'acting';
+    case 'idle': return 'idle';
+    case 'thinking': return 'thinking';
+  }
+}
+
+const centre = (tile: number): number => tile * TILE_SIZE + TILE_SIZE / 2;
+
+/**
+ * The i-th standing spot inside a zone: spots two tiles apart, nearest to the zone's centre first,
+ * so the first agents stand in the middle of the room rather than in a corner.
+ */
+export function zoneSlot(zoneName: ZoneName, index: number): { x: number; y: number } {
+  const zone = ZONES.find((z) => z.name === zoneName)!;
+  const cx = zone.x + zone.width / 2;
+  const cy = zone.y + zone.height / 2;
+  const spots: Array<{ tx: number; ty: number }> = [];
+  for (let ty = zone.y + 1; ty < zone.y + zone.height - 1; ty += 2) {
+    for (let tx = zone.x + 1; tx < zone.x + zone.width - 1; tx += 2) spots.push({ tx, ty });
+  }
+  if (spots.length === 0) spots.push({ tx: Math.floor(cx), ty: Math.floor(cy) });
+  const distance = (p: { tx: number; ty: number }): number => (p.tx + 0.5 - cx) ** 2 + (p.ty + 0.5 - cy) ** 2;
+  spots.sort((a, b) => distance(a) - distance(b) || a.ty - b.ty || a.tx - b.tx);
+  const spot = spots[index % spots.length]!;
+  return { x: centre(spot.tx), y: centre(spot.ty) };
+}
+
+/**
+ * Gives each agent a persona: the lead gets LEAD_PERSONA_ID, a subagent gets the persona named by
+ * its subagent_type when that one is free, otherwise the first free persona. Agents are taken in
+ * order of appearance, so the assignment never changes as a run goes on.
+ */
+export function assignPersonas(agents: readonly AgentView[]): Map<string, Persona> {
+  const byOrder = [...agents].sort((a, b) => a.order - b.order);
+  const taken = new Set<string>();
+  const result = new Map<string, Persona>();
+  for (const agent of byOrder) {
+    const wanted = agent.parentKey === null ? LEAD_PERSONA_ID : agent.personaId;
+    const persona = PERSONAS.find((p) => p.id === wanted && !taken.has(p.id))
+      ?? PERSONAS.find((p) => !taken.has(p.id))
+      ?? PERSONAS[agent.order % PERSONAS.length]!;
+    taken.add(persona.id);
+    result.set(agent.key, persona);
+  }
+  return result;
+}
+
+/** Persona name, plus the role the agent was spawned as when the persona does not already say it. */
+function agentLabel(agent: AgentView, persona: Persona): string {
+  if (agent.parentKey === null) return `${persona.name}\nLead`;
+  return agent.personaId === persona.id ? persona.name : `${persona.name}\n${agent.label}`;
+}
+
+export function sceneModel(state: WorldState): SceneAgent[] {
+  const run = focusRun(state);
+  if (!run) return [];
+  const agents = Object.values(state.agents).filter((a) => a.runId === run.runId).sort((a, b) => a.order - b.order);
+  const personas = assignPersonas(agents);
+  const zoneCounts = new Map<ZoneName, number>();
+
+  return agents.map((agent) => {
+    const persona = personas.get(agent.key)!;
+    const zone = agent.status === 'active' ? (ZONE_FOR_ACTIVITY[agent.activity] ?? null) : null;
+    let position = { x: centre(persona.seat.x), y: centre(persona.seat.y) };
+    if (zone) {
+      const index = zoneCounts.get(zone) ?? 0;
+      zoneCounts.set(zone, index + 1);
+      position = zoneSlot(zone, index);
+    }
+    return {
+      key: agent.key,
+      label: agentLabel(agent, persona),
+      color: persona.color,
+      spriteType: persona.agentType,
+      x: position.x,
+      y: position.y,
+      zone,
+      state: sceneState(agent),
+      toolCue: agent.lastTool && {
+        seq: agent.lastTool.seq,
+        tool: agent.lastTool.tool,
+        description: agent.lastTool.summary,
+        ...(agent.lastTool.filePath ? { filePath: agent.lastTool.filePath } : {}),
+      },
+      chatCue: agent.lastMessage,
+    };
+  });
+}
