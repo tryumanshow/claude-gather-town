@@ -1,6 +1,23 @@
-import type { ZoneDefinition } from './types.js';
+/** The office map: tile grid and the named zones agents walk between. */
+export const TILE_SIZE = 32;
+export const MAP_WIDTH = 40; // tiles
+export const MAP_HEIGHT = 30; // tiles
 
-// Zone definitions (tile coordinates)
+export type ZoneName =
+  | 'spawn' | 'planning' | 'code-workshop' | 'research-lab'
+  | 'review-room' | 'tool-forge' | 'message-center' | 'task-board';
+
+export interface ZoneDefinition {
+  name: ZoneName;
+  label: string;
+  /** Top-left corner and size, in tiles. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+}
+
 export const ZONES: ZoneDefinition[] = [
   { name: 'planning',       label: 'Planning Room',  x: 1,  y: 1,  width: 38, height: 6,  color: '#9B59B6' },
   { name: 'code-workshop',  label: 'Code Workshop',  x: 1,  y: 8,  width: 18, height: 8,  color: '#4A90D9' },

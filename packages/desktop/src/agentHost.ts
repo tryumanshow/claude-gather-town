@@ -2,11 +2,21 @@
  * Agent host: a utility process that runs exactly one agent run, then exits.
  * A crash or hang here never takes the app down; the main process kills it on cancel.
  */
+import { dirname, join, sep } from 'node:path';
 import type { AgentRuntime, ReplayStep } from '@theater/core';
 import { ClaudeSdkRuntime, ReplayRuntime, RuntimeLimitError } from '@theater/core';
 import type { PermissionDecision } from '@theater/protocol';
 import type { HostToMain } from './hostProtocol.js';
 import { MainToHost } from './hostProtocol.js';
+
+/**
+ * The SDK's cli.js, outside app.asar in a packaged build: it and the ripgrep binary it runs
+ * cannot be executed from inside the archive (electron-builder unpacks the SDK, see asarUnpack).
+ */
+function claudeCliPath(): string {
+  const cli = join(dirname(require.resolve('@anthropic-ai/claude-agent-sdk')), 'cli.js');
+  return cli.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+}
 
 const port = process.parentPort;
 const controller = new AbortController();
@@ -21,7 +31,13 @@ function send(message: HostToMain): void {
 async function runOnce(message: MainToHost & { type: 'start' }): Promise<void> {
   const { runtime: spec, params } = message;
   const runtime: AgentRuntime = spec.kind === 'sdk'
-    ? new ClaudeSdkRuntime({ auth: spec.auth, configDir: spec.configDir, model: spec.model })
+    ? new ClaudeSdkRuntime({
+        auth: spec.auth,
+        configDir: spec.configDir,
+        model: spec.model,
+        cliRuntime: { command: spec.cliCommand, env: { ELECTRON_RUN_AS_NODE: '1' } },
+        cliPath: claudeCliPath(),
+      })
     : new ReplayRuntime(spec.script as unknown as ReplayStep[]);
 
   const gate = (request: { agentId: string; tool: string; input: Record<string, unknown> }): Promise<PermissionDecision> =>

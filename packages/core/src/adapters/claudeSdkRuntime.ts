@@ -1,8 +1,15 @@
-import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
+import { spawn } from 'node:child_process';
+import type { HookCallback, Options, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import type { ModelAuth } from '@theater/protocol';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentRunParams, AgentRuntime, RuntimeEvent } from '../ports.js';
 import { SdkEventMapper } from './sdkEventMapper.js';
+
+/** A program that runs the Claude Code CLI, with variables added to its environment. */
+export interface CliRuntime {
+  command: string;
+  env?: Record<string, string>;
+}
 
 export interface ClaudeSdkRuntimeConfig {
   auth: ModelAuth;
@@ -11,6 +18,19 @@ export interface ClaudeSdkRuntimeConfig {
   model?: string;
   /** Variables passed through from the host environment (PATH is always kept). */
   inheritEnv?: readonly string[];
+  /**
+   * Program that runs the Claude Code CLI instead of a `node` on PATH. An installed app passes its
+   * own Electron binary with ELECTRON_RUN_AS_NODE=1, so users need no Node.js of their own.
+   */
+  cliRuntime?: CliRuntime;
+  /** Claude Code CLI (cli.js) to run; defaults to the SDK's own. Packaged apps point it outside app.asar. */
+  cliPath?: string;
+}
+
+/** Spawns the Claude Code CLI with `runtime.command` in place of the command the SDK chose. */
+export function cliSpawner(runtime: CliRuntime): (options: SpawnOptions) => SpawnedProcess {
+  return ({ args, cwd, env, signal }) =>
+    spawn(runtime.command, args, { cwd, env: { ...env, ...runtime.env }, signal, stdio: ['pipe', 'pipe', 'inherit'] }) as unknown as SpawnedProcess;
 }
 
 /** Process environment for the Claude Code child: only what it needs, never the user's OAuth token. */
@@ -82,6 +102,8 @@ export class ClaudeSdkRuntime implements AgentRuntime {
       tools: { type: 'preset', preset: 'claude_code' },
       permissionMode: 'default',
       hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
+      ...(this.config.cliRuntime ? { spawnClaudeCodeProcess: cliSpawner(this.config.cliRuntime) } : {}),
+      ...(this.config.cliPath ? { pathToClaudeCodeExecutable: this.config.cliPath } : {}),
       // Reached only if Claude Code still asks after the hook; decide through the same gate.
       canUseTool: async (toolName, input, { agentID }) => {
         const decision = await gate({ agentId: mapper.agentForTask(agentID), tool: toolName, input });

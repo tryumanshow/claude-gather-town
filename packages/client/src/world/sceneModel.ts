@@ -1,5 +1,7 @@
-import type { AgentType, ZoneName } from '@theater/shared';
-import { AGENT_ROSTER, TILE_SIZE, ZONES } from '@theater/shared';
+import type { ZoneName } from '../game/mapConfig.ts';
+import { TILE_SIZE, ZONES } from '../game/mapConfig.ts';
+import type { Persona } from './personas.ts';
+import { LEAD_PERSONA_ID, PERSONAS } from './personas.ts';
 import type { Activity, AgentView, WorldState } from './worldState.ts';
 import { focusRun } from './worldState.ts';
 
@@ -14,31 +16,17 @@ export interface SceneAgent {
   key: string;
   label: string;
   color: string;
-  spriteType: AgentType;
+  spriteType: string;
   x: number;
   y: number;
   /** null when the agent sits at its own desk. */
   zone: ZoneName | null;
   state: SceneState;
   /** Changes (by seq) whenever the agent uses a tool; the scene shows a short cue. */
-  toolCue: { seq: number; tool: string; description: string; filePath?: string } | null;
+  toolCue: { seq: number; tool: string } | null;
   chatCue: { seq: number; text: string } | null;
 }
 
-export interface Persona {
-  id: string;
-  name: string;
-  role: string;
-  agentType: AgentType;
-  color: string;
-  seat: { x: number; y: number };
-}
-
-/** Personas are data: appearance and desk only. Who an agent is comes from the event log, not from here. */
-export const PERSONAS: readonly Persona[] = AGENT_ROSTER.map((r) => ({
-  id: r.id, name: r.name, role: r.role, agentType: r.agentType, color: r.color, seat: { x: r.seatX, y: r.seatY },
-}));
-export const LEAD_PERSONA_ID = 'morgan';
 
 const ZONE_FOR_ACTIVITY: Partial<Record<Activity, ZoneName>> = {
   researching: 'research-lab',
@@ -131,17 +119,12 @@ export function sceneModel(state: WorldState): SceneAgent[] {
       key: agent.key,
       label: agentLabel(agent, persona),
       color: persona.color,
-      spriteType: persona.agentType,
+      spriteType: persona.spriteType,
       x: position.x,
       y: position.y,
       zone,
       state: sceneState(agent),
-      toolCue: agent.lastTool && {
-        seq: agent.lastTool.seq,
-        tool: agent.lastTool.tool,
-        description: agent.lastTool.summary,
-        ...(agent.lastTool.filePath ? { filePath: agent.lastTool.filePath } : {}),
-      },
+      toolCue: agent.lastTool && { seq: agent.lastTool.seq, tool: agent.lastTool.tool },
       chatCue: agent.lastMessage,
     };
   });

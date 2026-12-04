@@ -7,46 +7,36 @@ on:
     branches: [main]
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        # The app runs on Electron 45's bundled Node 24; node:sqlite needs it.
-        node-version: [24]
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+      # The app runs on Electron 45's bundled Node 24; node:sqlite needs it.
+      - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 24
           cache: npm
+      - run: npm ci
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Type check
+        run: |
+          npx tsc --noEmit -p packages/protocol
+          npx tsc --noEmit -p packages/core
+          npx tsc --noEmit -p packages/client
+          npx tsc --noEmit -p packages/desktop
 
-      - name: Type check (shared)
-        run: npm run build -w @theater/shared
-
-      - name: Type check (server)
-        run: npm run build -w @theater/server
-
-      - name: Type check & build (client)
-        run: npm run build -w @theater/client
-
-      - name: Type check (core, desktop)
-        run: npx tsc --noEmit -p packages/core && npx tsc --noEmit -p packages/desktop
-
-      - name: Unit tests (all packages)
+      - name: Unit tests
         run: npm test
 
       - name: Dependency direction (hexagonal layers)
         run: npm run lint:deps
 
+      # Only what ships is gated; build tooling (electron-builder) is not in the app.
+      - name: Audit shipped dependencies
+        run: npm audit --omit=dev
+
   e2e:
-    # Launches the real Electron app (replay runtime, no API key) and checks the IPC-only boundary.
+    # Launches the real Electron app (replay runtime, no API key) and drives it through the UI.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,4 +45,34 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run test:e2e -w @theater/desktop
+      - run: npm run test:e2e
+
+  package:
+    # Builds an unsigned, unpacked app per OS and checks that its binary can run the Claude Code CLI.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run pack -w @theater/desktop
+      - name: Packaged binary runs the Claude Code CLI
+        shell: bash
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          cd packages/desktop/release
+          case "$RUNNER_OS" in
+            macOS)   app="$(ls -d mac*/'Claude Gather Town.app')"; bin="$app/Contents/MacOS/Claude Gather Town"; res="$app/Contents/Resources" ;;
+            Windows) bin="win-unpacked/Claude Gather Town.exe"; res="win-unpacked/resources" ;;
+            Linux)   bin="linux-unpacked/claude-gather-town"; res="linux-unpacked/resources" ;;
+          esac
+          "$bin" "$res/app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk/cli.js" --version

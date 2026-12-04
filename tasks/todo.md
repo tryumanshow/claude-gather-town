@@ -61,21 +61,14 @@
   - [x] `start_run` 도 사용자가 고른 워크스페이스만 허용 (main 에서 검사)
   - [x] 계약 타입(`GatherApi`, `CommandResult`, `ModelAuth`, `AuthStatus`)을 protocol 로 이동
   - 남은 것: 서버 쪽 Brain·대사 풀·calcWalkDelay 는 앱이 더 이상 실행하지 않음. 파일 삭제는 P6 (서버 통째로)
-- [ ] P6. 정리 + 배포 준비 (원칙 12)
-  - [ ] 기존 `packages/server`, `/api/hello`, 미사용 three.js 의존성, `UIScene`, `test-tc.ts` 제거
-  - [ ] electron-builder 설정, electron-updater, opt-in 크래시 리포트 + 마스킹
-  - [ ] README, ARCHITECTURE.md 를 새 구조로 갱신
-  - 검증: 3 OS 패키징 CI (서명은 인증서가 없으면 설정만)
-
-## 이 환경에서 검증할 수 없는 것
-
-- 코드 서명·notarization (인증서 필요)
-- 실제 Claude API 호출 smoke (API 키 필요)
-- Windows/Linux 실기 동작 (CI matrix 로 빌드만 확인)
-
-## Review
-
-(단계마다 결과와 설계 문서 수정 내역을 여기 적는다)
+- [x] P6. 옛 코드 삭제 + 배포
+  - [x] `packages/server`, `packages/shared`, `test-tc.ts`, `TEST_CASES.md`, 배경 이미지 삭제. 클라이언트가 쓰던 맵·페르소나 데이터는 client 로 이동
+  - [x] 서버를 거쳐 끌어 쓰던 의존성(`@types/node`, `vitest`, `esbuild`)을 각 패키지에 직접 선언, 죽은 `rebuild-native` 스크립트 삭제
+  - [x] Claude Code CLI 를 앱 자신의 Electron 바이너리로 실행 (사용자 Node 불필요), 패키징 시 asar 밖 cli.js 사용
+  - [x] electron-builder: asarUnpack, fuse, Electron 버전 고정, ad-hoc 재서명
+  - [x] CI: 4패키지 tsc, `npm audit --omit=dev`, OS 3개 패키징 + 패키징된 바이너리로 CLI 실행
+  - [x] README / ARCHITECTURE 재작성 (규칙마다 지키는 테스트 표시)
+  - [ ] 보류: 코드 서명·공증·자동 업데이트 (인증서 필요), 크래시 리포트 (엔드포인트·opt-in 결정 필요)
 
 ### P0
 
@@ -150,3 +143,14 @@
 - 설계 문서 수정: "화면 투영" 절, "검증 방법의 함정" 에 2건 추가
 - 열린 결정: 카메라가 플레이어를 따라가서 일하는 에이전트가 시야 밖일 수 있음. 전체 보기/에이전트 따라가기 토글은 제품 결정이라 보류
 - 기능 축소: IDE 파일 뷰어(Monaco)와 배경 이미지 업로드는 뺐음. 파일 읽기 IPC 가 없고(원칙상 renderer 는 파일 접근 없음), 배경은 이 단계 범위 밖
+
+### P6
+
+- 결과: 4패키지 tsc, 단위 테스트 전부, E2E 11, depcruise, `npm audit --omit=dev` 0건 통과
+- 패키징 검증 (macOS arm64, 서명 없음): `.app` 생성, fuse 상태 확인, 패키징된 바이너리로 CLI `2.1.71` 실행, CDP 로 붙어서 asar 안 renderer 로드, 설정 화면, `window.gather`, page error 0 확인
+- 구현 중 발견
+  - 서버를 지우자 `@types/node`/`vitest`/`esbuild` 가 사라짐 (선언 안 하고 서버 경유로 쓰던 것)
+  - fuse 를 바꾸면 arm64 에서 ad-hoc 서명이 깨져 SIGKILL(137) → `resetAdHocDarwinSignature`
+  - electron-builder 는 Electron 버전 범위를 못 받음 → 고정
+- 받아들인 위험: `runAsNode` fuse 를 켜 둠 (CLI 실행에 필요). 별도 서명된 Node 바이너리를 같이 배포하면 끌 수 있음
+- 검증 안 됨: Windows/Linux 실제 실행 (CI 패키징만), 실제 API 키로 SDK run

@@ -16,6 +16,8 @@ export const RuntimeSpecSchema = z.discriminatedUnion('kind', [
     auth: ModelAuth,
     configDir: z.string().min(1),
     model: z.string().optional(),
+    /** The app's own Electron binary; runs the Claude Code CLI with ELECTRON_RUN_AS_NODE, so no system Node is needed. */
+    cliCommand: z.string().min(1),
   }),
   /** Recorded script for tests and demos; never selected in a packaged build. */
   z.strictObject({ kind: z.literal('replay'), script: z.array(z.record(z.string(), z.unknown())) }),

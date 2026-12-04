@@ -94,7 +94,7 @@ async function main(): Promise<void> {
     if (replay) return { kind: 'replay', script: replay as unknown as Record<string, unknown>[] };
     const auth = secrets.load();
     if (!auth) throw new Error('No model credentials are set. Add an API key, Bedrock or Vertex in Settings.');
-    return { kind: 'sdk', auth, configDir: join(userData, 'claude-config') };
+    return { kind: 'sdk', auth, configDir: join(userData, 'claude-config'), cliCommand: process.execPath };
   };
 
   const workspaces = new GitWorkspaces(join(userData, 'worktrees'));

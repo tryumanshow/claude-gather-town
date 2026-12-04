@@ -1,14 +1,17 @@
 import Phaser from 'phaser';
-import { TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, ZONES } from '@theater/shared';
-import type {
-  AgentSpawnPayload, AgentMovePayload,
-  AgentDespawnPayload, ToolUsePayload, AgentChatPayload,
-} from '@theater/shared';
+import { TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, ZONES } from '../mapConfig.ts';
 import type { SceneAgent, SceneState } from '../../world/sceneModel.ts';
 import { subscribeScene } from '../../world/sceneFeed.ts';
 import { SpriteGenerator } from '../SpriteGenerator.ts';
 import { TileGenerator } from '../TileGenerator.ts';
 import { FurnitureGenerator } from '../FurnitureGenerator.ts';
+
+/** Arguments of the scene's drawing primitives; reconcile() fills them from the SceneModel. */
+interface AgentSpawnPayload { agentId: string; agentType: string; displayName: string; color: string; x: number; y: number }
+interface AgentMovePayload { agentId: string; targetX: number; targetY: number }
+interface AgentDespawnPayload { agentId: string }
+interface ToolUsePayload { agentId: string; tool: string; duration: number }
+interface AgentChatPayload { agentId: string; text: string; duration?: number }
 
 interface AgentGameObject {
   container: Phaser.GameObjects.Container;
@@ -709,20 +712,20 @@ export class WorldScene extends Phaser.Scene {
     const next = new Map(model.map((a) => [a.key, a]));
     for (const key of this.shown.keys()) {
       if (!next.has(key)) {
-        this.despawnAgent({ agentId: key, reason: 'completed' });
+        this.despawnAgent({ agentId: key });
         this.shown.delete(key);
       }
     }
     for (const agent of model) {
       const before = this.shown.get(agent.key);
       if (!before) {
-        this.spawnAgent({ agentId: agent.key, agentType: agent.spriteType, role: '', displayName: agent.label, color: agent.color, x: agent.x, y: agent.y });
+        this.spawnAgent({ agentId: agent.key, agentType: agent.spriteType, displayName: agent.label, color: agent.color, x: agent.x, y: agent.y });
       } else if (before.x !== agent.x || before.y !== agent.y) {
-        this.moveAgent({ agentId: agent.key, targetX: agent.x, targetY: agent.y, targetZone: agent.zone ?? 'spawn', path: [] });
+        this.moveAgent({ agentId: agent.key, targetX: agent.x, targetY: agent.y });
       }
       if (before?.state !== agent.state) this.updateAgentState({ agentId: agent.key, state: agent.state });
       if (agent.toolCue && before?.toolCue?.seq !== agent.toolCue.seq) {
-        this.showToolUse({ agentId: agent.key, tool: agent.toolCue.tool as ToolUsePayload['tool'], description: agent.toolCue.description, duration: 1500, filePath: agent.toolCue.filePath });
+        this.showToolUse({ agentId: agent.key, tool: agent.toolCue.tool, duration: 1500 });
       }
       if (agent.chatCue && before?.chatCue?.seq !== agent.chatCue.seq) {
         this.showChat({ agentId: agent.key, text: agent.chatCue.text });

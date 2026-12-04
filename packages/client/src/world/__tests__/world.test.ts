@@ -1,6 +1,7 @@
 import type { DomainEvent, EventEnvelope } from '@theater/protocol';
 import { describe, expect, it } from 'vitest';
-import { LEAD_PERSONA_ID, PERSONAS, sceneModel, zoneSlot } from '../sceneModel.ts';
+import { LEAD_PERSONA_ID, PERSONAS } from '../personas.ts';
+import { sceneModel, zoneSlot } from '../sceneModel.ts';
 import { EMPTY_WORLD, LOG_LIMIT, focusRun, project, reduce } from '../worldState.ts';
 
 const BUDGET = { maxTurns: 10, maxUsd: 1, timeoutMs: 1000 };

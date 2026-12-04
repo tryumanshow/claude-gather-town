@@ -26,8 +26,6 @@ Lead",
     "spriteType": "executor",
     "state": "waiting",
     "toolCue": {
-      "description": "Read: src/app.tsx",
-      "filePath": "src/app.tsx",
       "seq": 4,
       "tool": "Read",
     },

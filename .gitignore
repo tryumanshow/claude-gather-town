@@ -9,3 +9,4 @@ dist/
 bg-seats.json
 *.mp4
 test-results/
+release/
