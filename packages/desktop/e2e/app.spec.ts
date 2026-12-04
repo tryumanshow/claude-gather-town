@@ -1,95 +1,10 @@
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import type { ElectronApplication, Page } from '@playwright/test';
-import { _electron as electron, expect, test } from '@playwright/test';
-
-const MAIN_JS = fileURLToPath(new URL('../dist/main.cjs', import.meta.url));
-/** Chromium's in-memory keychain: safeStorage works without touching the real login keychain. */
-const MOCK_KEYCHAIN = '--use-mock-keychain';
-
-const tempDir = (prefix: string): string => mkdtempSync(join(tmpdir(), prefix));
-
-/** Launches the built app against a throwaway profile and a recorded agent script. */
-async function launch(script: unknown[], userData = tempDir('e2e-ud-')): Promise<{ app: ElectronApplication; page: Page; userData: string }> {
-  const app = await electron.launch({
-    // Playwright passes --no-sandbox unless told otherwise; test the renderer as it ships.
-    chromiumSandbox: true,
-    args: [MOCK_KEYCHAIN, MAIN_JS],
-    env: { ...process.env, GATHER_USER_DATA: userData, GATHER_REPLAY_SCRIPT: JSON.stringify(script) } as Record<string, string>,
-  });
-  const page = await app.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
-  return { app, page, userData };
-}
-
-function makeRepo(): string {
-  const repo = tempDir('e2e-repo-');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  writeFileSync(join(repo, 'README.md'), 'hi\n');
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '-A'], { cwd: repo });
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init'], { cwd: repo });
-  return repo;
-}
-
-/** Makes the OS folder dialog return `folder`, as if the user picked it. */
-async function stubFolderDialog(app: ElectronApplication, folder: string): Promise<void> {
-  await app.evaluate(({ dialog }, picked) => {
-    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [picked] })) as typeof dialog.showOpenDialog;
-  }, folder);
-}
-
-async function pick(app: ElectronApplication, page: Page, folder: string): Promise<void> {
-  await stubFolderDialog(app, folder);
-  await page.evaluate(() => window.gather.pickWorkspace());
-}
-
-/** Sends one command through window.gather and waits for the run to reach a terminal event. */
-async function runToEnd(page: Page, command: Record<string, unknown>, cancelAfterStart = false): Promise<{ runId: string; kinds: string[] }> {
-  return page.evaluate(async ({ command, cancelAfterStart }) => {
-    const kinds: string[] = [];
-    let runId = '';
-    const finished = new Promise<void>((resolve) => {
-      window.gather.onEvent((envelope) => {
-        if (runId && envelope.runId !== runId) return;
-        kinds.push(envelope.event.kind);
-        if (envelope.event.kind === 'run_started' && cancelAfterStart) {
-          void window.gather.command({ commandId: crypto.randomUUID(), command: { kind: 'cancel_run', runId: envelope.runId } });
-        }
-        if (envelope.event.kind === 'run_completed' || envelope.event.kind === 'run_failed') resolve();
-      });
-    });
-    const result = await window.gather.command({ commandId: crypto.randomUUID(), command });
-    if (!result.ok || !result.runId) throw new Error(JSON.stringify(result));
-    runId = result.runId;
-    await finished;
-    return { runId, kinds };
-  }, { command, cancelAfterStart });
-}
-
-/** Every pid in the app's process tree (main, renderer, GPU, utility hosts). */
-function processTree(root: number): number[] {
-  const all = [root];
-  for (let i = 0; i < all.length; i++) {
-    try {
-      all.push(...execFileSync('pgrep', ['-P', String(all[i])], { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number));
-    } catch {
-      /* no children */
-    }
-  }
-  return all;
-}
-
-function listeners(pids: number[]): string {
-  try {
-    return execFileSync('lsof', ['-nP', '-a', '-iTCP', '-sTCP:LISTEN', '-p', pids.join(',')], { encoding: 'utf8' });
-  } catch {
-    return ''; // lsof exits 1 when nothing matches
-  }
-}
+import type { Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { MAIN_JS, MOCK_KEYCHAIN, launch, listeners, makeRepo, pick, processTree, runToEnd, stubFolderDialog, tempDir } from './helpers.ts';
 
 test.describe('boundary', () => {
   test('the renderer gets only window.gather, with no Node access', async () => {

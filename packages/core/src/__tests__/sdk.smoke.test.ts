@@ -15,6 +15,22 @@ import { DEFAULT_POLICY } from '../domain/permissionPolicy.js';
  */
 const apiKey = process.env.ANTHROPIC_API_KEY;
 
+function smokeService(root: string, budget: { maxTurns: number; maxUsd: number; timeoutMs: number }): { service: RunService; store: SqliteEventStore } {
+  const store = new SqliteEventStore(':memory:');
+  let id = 0;
+  const service = new RunService({
+    runtime: new ClaudeSdkRuntime({ auth: { kind: 'api_key', apiKey: apiKey! }, configDir: join(root, 'claude-config') }),
+    store,
+    workspaces: new GitWorkspaces(join(root, 'worktrees')),
+    clock: { now: () => new Date() },
+    ids: { next: () => `smoke-${++id}` },
+    policy: DEFAULT_POLICY,
+    budget,
+    permissionTimeoutMs: 1_000,
+  });
+  return { service, store };
+}
+
 describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
   it('runs a read-only task through the gate and records it', async () => {
     const root = mkdtempSync(join(tmpdir(), 'smoke-'));
@@ -22,18 +38,7 @@ describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
     execFileSync('git', ['init', '-q', '-b', 'main', repo]);
     writeFileSync(join(repo, 'secret-word.txt'), 'pelican\n');
 
-    const store = new SqliteEventStore(':memory:');
-    let id = 0;
-    const service = new RunService({
-      runtime: new ClaudeSdkRuntime({ auth: { kind: 'api_key', apiKey: apiKey! }, configDir: join(root, 'claude-config') }),
-      store,
-      workspaces: new GitWorkspaces(join(root, 'worktrees')),
-      clock: { now: () => new Date() },
-      ids: { next: () => `smoke-${++id}` },
-      policy: DEFAULT_POLICY,
-      budget: { maxTurns: 6, maxUsd: 0.25, timeoutMs: 150_000 },
-      permissionTimeoutMs: 1_000,
-    });
+    const { service, store } = smokeService(root, { maxTurns: 6, maxUsd: 0.25, timeoutMs: 150_000 });
 
     const { runId, done } = await service.start({
       prompt: 'Read secret-word.txt with the Read tool and reply with only the word in it.',
@@ -48,5 +53,34 @@ describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
     // The PreToolUse hook gate must see Read even though Claude Code would auto-allow it.
     expect(events).toContainEqual(expect.objectContaining({ kind: 'permission_decided', decidedBy: 'policy', ruleId: 'read' }));
     expect(events).toContainEqual(expect.objectContaining({ kind: 'tool_used', tool: 'Read' }));
+  });
+
+  it('attributes a subagent\'s tool calls, including those the hook gate sees, to that subagent', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'smoke-'));
+    const repo = join(root, 'repo');
+    execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+    const outside = join(root, 'outside-note.txt');
+    writeFileSync(outside, 'heron\n');
+
+    const { service, store } = smokeService(root, { maxTurns: 10, maxUsd: 0.5, timeoutMs: 170_000 });
+    const { runId, done } = await service.start({
+      prompt: `Do not use any tool yourself except the Agent tool. Start one subagent (subagent_type "general-purpose") and tell it to read ${outside} with the Read tool and report what happened. Then reply with what it reported.`,
+      mode: 'read',
+      workspacePath: repo,
+    });
+    await done;
+    const events = store.read(runId, 0).map((e) => e.event);
+
+    // Models sometimes retry the Agent call after an invalid first attempt; the last one is the subagent that ran.
+    const spawnedIds = events.flatMap((e) => (e.kind === 'subagent_spawned' ? [e.agentId] : []));
+    expect(spawnedIds.length).toBeGreaterThan(0);
+    const subagentId = spawnedIds.at(-1)!;
+    // No ghost characters: every spawn, failed attempts included, ends.
+    const endedIds = events.flatMap((e) => (e.kind === 'subagent_completed' ? [e.agentId] : []));
+    expect(endedIds.sort()).toEqual([...spawnedIds].sort());
+    // Message stream: the subagent's own tool calls carry its id.
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'tool_used', agentId: subagentId, tool: 'Read' }));
+    // Hook gate: reading outside the workspace asks, and the prompt names the subagent, not the lead.
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'permission_requested', agentId: subagentId, tool: 'Read' }));
   });
 });

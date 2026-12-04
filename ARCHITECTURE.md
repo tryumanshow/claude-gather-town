@@ -40,6 +40,8 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 |---|---|
 | The event log is the only source of truth. The screen is a projection; a restart rebuilds it from the store. | `world.test.ts` (projection and snapshot), `store.test.ts`, e2e "a read run completes ... and survives a restart" |
 | Every tool call passes the permission policy in a `PreToolUse` hook before it runs. A user denial or a timeout is recorded as an event. | `permissionPolicy.test.ts`, `sdkAdapter.test.ts`, e2e permission dialog |
+| Tools that change nothing pass without asking: starting or stopping a subagent (`Agent`, `Task`, `TaskOutput`, `TaskStop`), the agent's plan (`TodoWrite`) and tool-schema loading (`ToolSearch`). Tools the app cannot host are hidden from the model: `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `Skill`, and `EnterWorktree`, which would leave the run's own worktree. | `permissionPolicy.test.ts`, `sdk.smoke.test.ts` |
+| A subagent's tool calls, and the permission prompts its hook calls raise, are attributed to that subagent. Every spawn ends with `subagent_completed`, failed attempts included, so no character outlives its agent. | `sdkAdapter.test.ts`, `sdk.smoke.test.ts`, e2e `live.spec.ts` |
 | Read runs cannot change anything; write runs change only their worktree until the user merges. | `permissionPolicy.test.ts`, `gitWorkspaces.test.ts` |
 | A run and the terminal may only target a folder the user picked in the OS dialog. Main checks the path, never trusting the renderer. | e2e "a run can only target a workspace the user picked", "the terminal refuses a folder the user did not pick" |
 | The app opens no network port: no HTTP or WebSocket server. (Chromium's `--remote-debugging-port` switch is not blocked; anyone who can launch the app with it can already run code as the user.) | e2e "the app opens no network port", "the agent host opens no port while a run is going" |
@@ -60,6 +62,7 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 
 ## Not built yet
 
+- Runs against the real Claude API (`sdk.smoke.test.ts`, `e2e/live.spec.ts`) run only when `ANTHROPIC_API_KEY` is set, so CI skips them.
 - End-to-end runs are tested on macOS only. Windows and Linux are packaged in CI but not run.
 - Code signing and notarization, and so auto-update (Squirrel.Mac requires a signed app).
 - Crash reporting. It needs an endpoint and must be opt-in.

@@ -54,6 +54,10 @@ export const DEFAULT_POLICY: readonly PolicyRule[] = [
   { id: 'read', tools: READS, verdict: 'allow' },
   { id: 'bash', tools: ['Bash'], verdict: 'ask' },
   { id: 'network', tools: ['WebFetch', 'WebSearch'], verdict: 'ask' },
+  // Starting or managing a subagent changes nothing itself; each tool the subagent uses passes this policy.
+  { id: 'delegate', tools: ['Agent', 'Task', 'TaskOutput', 'TaskStop'], verdict: 'allow' },
+  // Bookkeeping inside the agent: its plan, and loading the schema of a tool it is about to call.
+  { id: 'bookkeeping', tools: ['TodoWrite', 'ToolSearch'], verdict: 'allow' },
   { id: 'default', tools: '*', verdict: 'ask' },
 ];
 

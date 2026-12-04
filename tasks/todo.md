@@ -154,3 +154,15 @@
   - electron-builder 는 Electron 버전 범위를 못 받음 → 고정
 - 받아들인 위험: `runAsNode` fuse 를 켜 둠 (CLI 실행에 필요). 별도 서명된 Node 바이너리를 같이 배포하면 끌 수 있음
 - 검증 안 됨: Windows/Linux 실제 실행 (CI 패키징만), 실제 API 키로 SDK run
+
+### 실제 API 검증 (P6 이후)
+
+- 결과: core smoke 2개, 앱 live E2E 1개가 실제 Claude API 로 통과. 키 없으면 건너뜀 (CI 포함)
+- 실제로 돌려서 처음 나온 버그 (리플레이 픽스처로는 못 잡음)
+  - Agent 도구 자체가 기본 `ask` 에 걸려 서브에이전트마다 권한창 → `delegate` 규칙으로 허용
+  - Claude Code 2.1 은 도구를 쓰기 전에 `ToolSearch` 로 스키마를 불러옴. 이것도 `ask` 라 거부됨 → `bookkeeping` 규칙
+  - 서브에이전트 호출이 입력 검증 에러나 거부로 실패해도 `subagent_spawned` 만 남아 유령 캐릭터 → 호출 결과가 오면 `subagent_completed` (정확히 한 번)
+  - 앱이 받아줄 UI 가 없는 도구(`AskUserQuestion`, plan mode, `Skill`)와 우리 worktree 를 벗어나게 하는 `EnterWorktree` → `disallowedTools` 로 숨김
+- 확인됨: 훅의 `agent_id` 를 `task_started` 의 `task_id` 로 이어 서브에이전트에 붙이는 방식이 실제로 맞음
+- 확인됨: 개발 앱에서 Electron 바이너리(`ELECTRON_RUN_AS_NODE`)로 CLI 를 돌리는 경로가 실제 run 에서 동작
+- 검증 안 됨: 패키징된 앱에서의 실제 run (fuse 가 Playwright 연결을 막음. CLI `--version` 만 확인)

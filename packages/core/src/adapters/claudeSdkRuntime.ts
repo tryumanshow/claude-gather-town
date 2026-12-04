@@ -33,6 +33,12 @@ export function cliSpawner(runtime: CliRuntime): (options: SpawnOptions) => Spaw
     spawn(runtime.command, args, { cwd, env: { ...env, ...runtime.env }, signal, stdio: ['pipe', 'pipe', 'inherit'] }) as unknown as SpawnedProcess;
 }
 
+/**
+ * Claude Code tools a run never gets. The app has no UI to answer a question or approve a plan,
+ * worktrees are the app's job (EnterWorktree would leave the run's own), and runs load no skills.
+ */
+export const HIDDEN_TOOLS: readonly string[] = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree', 'Skill'];
+
 /** Process environment for the Claude Code child: only what it needs, never the user's OAuth token. */
 export function buildRuntimeEnv(config: ClaudeSdkRuntimeConfig, host: NodeJS.ProcessEnv): Record<string, string> {
   const env: Record<string, string> = { CLAUDE_CONFIG_DIR: config.configDir };
@@ -100,6 +106,7 @@ export class ClaudeSdkRuntime implements AgentRuntime {
       persistSession: false,
       systemPrompt: { type: 'preset', preset: 'claude_code' },
       tools: { type: 'preset', preset: 'claude_code' },
+      disallowedTools: [...HIDDEN_TOOLS],
       permissionMode: 'default',
       hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
       ...(this.config.cliRuntime ? { spawnClaudeCodeProcess: cliSpawner(this.config.cliRuntime) } : {}),

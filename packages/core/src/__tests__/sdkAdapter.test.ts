@@ -36,6 +36,22 @@ describe('SdkEventMapper', () => {
     ]);
   });
 
+  it('ends a subagent once: when its call returns, or fails before it starts', () => {
+    const mapper = new SdkEventMapper();
+    const toolResult = (id: string, isError: boolean) =>
+      msg({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content: 'r' }] } });
+    mapper.map(assistant([
+      { type: 'tool_use', id: 'bad', name: 'Agent', input: { prompt: 'x' } },
+      { type: 'tool_use', id: 'good', name: 'Agent', input: { description: 'd', prompt: 'x' } },
+    ]));
+    expect(mapper.map(toolResult('bad', true))).toContainEqual({ kind: 'subagent_completed', agentId: 'bad', status: 'failed' });
+    expect(mapper.map(msg({ type: 'system', subtype: 'task_notification', tool_use_id: 'good', status: 'completed' }))).toEqual([
+      { kind: 'subagent_completed', agentId: 'good', status: 'completed' },
+    ]);
+    expect(mapper.map(toolResult('good', false)).filter((e) => e.kind === 'subagent_completed')).toEqual([]);
+    expect(mapper.map(toolResult('read-1', true)).filter((e) => e.kind === 'subagent_completed')).toEqual([]);
+  });
+
   it('resolves hook calls from a subagent through its task id', () => {
     const mapper = new SdkEventMapper();
     mapper.map(msg({ type: 'system', subtype: 'task_started', task_id: 'task-9', tool_use_id: 'agent-1', description: 'x' }));

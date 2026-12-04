@@ -40,6 +40,9 @@ function resultText(content: unknown): string {
 export class SdkEventMapper {
   /** SDK task_id → spawning tool_use id, so hook calls from a subagent resolve to the right agent. */
   private readonly taskToAgent = new Map<string, string>();
+  /** Delegation calls seen, and the subagents already reported finished, so each ends exactly once. */
+  private readonly spawned = new Set<string>();
+  private readonly finished = new Set<string>();
 
   agentForTask(taskId: string | undefined): string {
     return (taskId && this.taskToAgent.get(taskId)) || LEAD_AGENT_ID;
@@ -73,6 +76,7 @@ export class SdkEventMapper {
         if (DELEGATION_TOOLS.has(block.name)) {
           const personaId = typeof input.subagent_type === 'string' ? input.subagent_type : undefined;
           const description = typeof input.description === 'string' ? input.description : 'subtask';
+          this.spawned.add(block.id);
           events.push({ kind: 'subagent_spawned', agentId: block.id, parentAgentId: agentId, personaId, description });
         } else {
           const filePath = toolPath(input);
@@ -93,6 +97,10 @@ export class SdkEventMapper {
           isError: block.is_error === true,
           preview: clip(resultText(block.content).trim()),
         });
+        // The delegation call returned: the subagent is done, or it never started (invalid input, denied).
+        if (this.spawned.has(block.tool_use_id)) {
+          events.push(...this.finish(block.tool_use_id, block.is_error === true ? 'failed' : 'completed'));
+        }
       }
     }
     return events;
@@ -105,9 +113,15 @@ export class SdkEventMapper {
     }
     if (m.subtype === 'task_notification' && m.tool_use_id) {
       const status = m.status === 'completed' || m.status === 'failed' || m.status === 'stopped' ? m.status : 'failed';
-      return [{ kind: 'subagent_completed', agentId: m.tool_use_id, status }];
+      return this.finish(m.tool_use_id, status);
     }
     return [];
+  }
+
+  private finish(agentId: string, status: 'completed' | 'failed' | 'stopped'): RuntimeEvent[] {
+    if (this.finished.has(agentId)) return [];
+    this.finished.add(agentId);
+    return [{ kind: 'subagent_completed', agentId, status }];
   }
 
   private mapResult(message: SDKMessage & { type: 'result' }): RuntimeEvent[] {
