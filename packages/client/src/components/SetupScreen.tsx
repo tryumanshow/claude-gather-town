@@ -1,195 +1,90 @@
-import React, { useState } from 'react';
-import type { AuthStatusPayload } from '@theater/shared';
+import { useState } from 'react';
+import type { ModelAuth } from '@theater/protocol';
+import { button, color } from '../ui/theme.ts';
 
 interface Props {
-  authStatus: AuthStatusPayload;
-  onSendApiKey: (key: string) => void;
-  onCheckOAuth: () => void;
+  onSave: (auth: ModelAuth) => Promise<void>;
+  /** Why the user is here again, when saved credentials could not be read. */
+  problem?: string;
+  /** Present when credentials already work: changing them can be abandoned. */
+  onCancel?: () => void;
 }
 
-type Step = 'choose' | 'apikey' | 'oauth';
+type Kind = ModelAuth['kind'];
 
-export function SetupScreen({ authStatus, onSendApiKey, onCheckOAuth }: Props) {
-  const [step, setStep] = useState<Step>('choose');
+const KIND_LABEL: Record<Kind, string> = { api_key: 'API key', bedrock: 'Amazon Bedrock', vertex: 'Google Vertex' };
+
+const field = { width: '100%', padding: '8px 10px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 13, marginTop: 6 } as const;
+
+/** First-run credentials. Consumer claude.ai login is not offered: third-party apps may not use it. */
+export function SetupScreen({ onSave, problem, onCancel }: Props) {
+  const [kind, setKind] = useState<Kind>('api_key');
   const [apiKey, setApiKey] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
+  const [region, setRegion] = useState('');
+  const [projectId, setProjectId] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
-  const handleApiKeySubmit = () => {
-    const trimmed = apiKey.trim();
-    if (!trimmed.startsWith('sk-ant-')) {
-      setError('올바른 Anthropic API Key 형식이 아닙니다. (sk-ant- 로 시작해야 합니다)');
-      return;
+  const auth = (): ModelAuth => {
+    switch (kind) {
+      case 'api_key': return { kind, apiKey: apiKey.trim() };
+      case 'bedrock': return { kind, region: region.trim() };
+      case 'vertex': return { kind, projectId: projectId.trim(), region: region.trim() };
     }
-    setError('');
-    setSubmitting(true);
-    onSendApiKey(trimmed);
   };
 
-  const handleOAuthCheck = () => {
-    setSubmitting(true);
-    onCheckOAuth();
+  const submit = async () => {
+    setError(null);
+    try {
+      await onSave(auth());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (
-    <div style={{
-      position: 'fixed',
-      inset: 0,
-      zIndex: 9999,
-      background: 'rgba(8, 8, 20, 0.97)',
-      backdropFilter: 'blur(12px)',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      fontFamily: 'Arial, sans-serif',
-    }}>
-      <div style={{
-        background: 'rgba(15, 15, 35, 0.95)',
-        border: '1px solid rgba(74, 144, 217, 0.3)',
-        borderRadius: '16px',
-        padding: '40px',
-        width: '480px',
-        boxShadow: '0 24px 64px rgba(0,0,0,0.6)',
-      }}>
-        {/* Header */}
-        <div style={{ textAlign: 'center', marginBottom: '32px' }}>
-          <div style={{ fontSize: '36px', marginBottom: '12px' }}>🎭</div>
-          <h1 style={{ margin: 0, color: '#fff', fontSize: '22px', fontWeight: 700 }}>
-            Claude Gather.town
-          </h1>
-          <p style={{ margin: '8px 0 0', color: '#888', fontSize: '13px' }}>
-            시작하려면 인증 방법을 선택하세요
+    <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: color.bg }}>
+      <form
+        onSubmit={(e) => { e.preventDefault(); void submit(); }}
+        style={{ width: 420, background: color.panel, border: `1px solid ${color.border}`, borderRadius: 12, padding: 28 }}
+      >
+        <h1 style={{ fontSize: 18, marginBottom: 6 }}>Connect a Claude model</h1>
+        {problem && <p role="alert" style={{ fontSize: 12, color: color.warn, marginBottom: 10 }}>{problem}</p>}
+        <p style={{ fontSize: 12, color: color.muted, marginBottom: 18 }}>
+          Credentials are encrypted with your OS keychain and never shown to the app window again.
+        </p>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          {(['api_key', 'bedrock', 'vertex'] as const).map((k) => (
+            <button key={k} type="button" onClick={() => setKind(k)} style={button(color.accent, kind === k)}>
+              {KIND_LABEL[k]}
+            </button>
+          ))}
+        </div>
+        {kind === 'api_key' && (
+          <label style={{ fontSize: 12 }}>Anthropic API key
+            <input aria-label="API key" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} style={field} />
+          </label>
+        )}
+        {kind === 'vertex' && (
+          <label style={{ fontSize: 12 }}>GCP project id
+            <input aria-label="Project id" value={projectId} onChange={(e) => setProjectId(e.target.value)} style={field} />
+          </label>
+        )}
+        {kind !== 'api_key' && (
+          <label style={{ fontSize: 12, display: 'block', marginTop: 12 }}>Region
+            <input aria-label="Region" value={region} onChange={(e) => setRegion(e.target.value)} style={field} />
+          </label>
+        )}
+        {kind !== 'api_key' && (
+          <p style={{ fontSize: 11, color: color.muted, marginTop: 8 }}>
+            Uses the cloud credentials already configured on this machine (AWS profile or gcloud application-default login).
           </p>
-        </div>
-
-        {/* Step: choose */}
-        {step === 'choose' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <button
-              onClick={() => setStep('oauth')}
-              style={{
-                background: 'linear-gradient(135deg, rgba(74,144,217,0.15), rgba(74,144,217,0.05))',
-                border: '1px solid rgba(74,144,217,0.4)',
-                borderRadius: '10px',
-                padding: '18px 20px',
-                cursor: 'pointer',
-                textAlign: 'left',
-                color: '#fff',
-                transition: 'all 0.2s',
-              }}
-              onMouseEnter={e => { e.currentTarget.style.borderColor = '#4A90D9'; e.currentTarget.style.background = 'rgba(74,144,217,0.2)'; }}
-              onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(74,144,217,0.4)'; e.currentTarget.style.background = 'linear-gradient(135deg, rgba(74,144,217,0.15), rgba(74,144,217,0.05))'; }}
-            >
-              <div style={{ fontSize: '18px', marginBottom: '4px' }}>🤖 Claude Code 사용</div>
-              <div style={{ fontSize: '12px', color: '#aaa' }}>
-                Claude Code CLI 설치 후 <code style={{ color: '#4A90D9' }}>claude login</code> 으로 인증
-              </div>
-            </button>
-
-            <button
-              onClick={() => setStep('apikey')}
-              style={{
-                background: 'linear-gradient(135deg, rgba(46,204,113,0.15), rgba(46,204,113,0.05))',
-                border: '1px solid rgba(46,204,113,0.4)',
-                borderRadius: '10px',
-                padding: '18px 20px',
-                cursor: 'pointer',
-                textAlign: 'left',
-                color: '#fff',
-                transition: 'all 0.2s',
-              }}
-              onMouseEnter={e => { e.currentTarget.style.borderColor = '#2ecc71'; e.currentTarget.style.background = 'rgba(46,204,113,0.2)'; }}
-              onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(46,204,113,0.4)'; e.currentTarget.style.background = 'linear-gradient(135deg, rgba(46,204,113,0.15), rgba(46,204,113,0.05))'; }}
-            >
-              <div style={{ fontSize: '18px', marginBottom: '4px' }}>🔑 Anthropic API Key 사용</div>
-              <div style={{ fontSize: '12px', color: '#aaa' }}>
-                console.anthropic.com 에서 발급한 API Key 입력
-              </div>
-            </button>
-          </div>
         )}
-
-        {/* Step: oauth */}
-        {step === 'oauth' && (
-          <div>
-            <button onClick={() => setStep('choose')} style={{ background: 'none', border: 'none', color: '#888', cursor: 'pointer', padding: '0 0 16px', fontSize: '12px' }}>
-              ← 뒤로
-            </button>
-            <div style={{ background: 'rgba(0,0,0,0.3)', borderRadius: '8px', padding: '16px', marginBottom: '20px', fontSize: '13px', color: '#ccc', lineHeight: '1.8' }}>
-              <div style={{ marginBottom: '8px', color: '#4A90D9', fontWeight: 700 }}>Claude Code 설치 방법</div>
-              <div>1. Node.js 18+ 설치</div>
-              <div>2. <code style={{ background: 'rgba(255,255,255,0.1)', padding: '2px 6px', borderRadius: '4px' }}>npm install -g @anthropic-ai/claude-code</code></div>
-              <div>3. <code style={{ background: 'rgba(255,255,255,0.1)', padding: '2px 6px', borderRadius: '4px' }}>claude login</code> 실행 후 브라우저에서 인증</div>
-            </div>
-            {!authStatus.claudeInstalled && (
-              <div style={{ color: '#e94560', fontSize: '12px', marginBottom: '12px', padding: '8px 12px', background: 'rgba(233,69,96,0.1)', borderRadius: '6px' }}>
-                ⚠️ Claude Code CLI가 설치되지 않았습니다. 위 절차를 먼저 완료하세요.
-              </div>
-            )}
-            <button
-              onClick={handleOAuthCheck}
-              disabled={submitting}
-              style={{
-                width: '100%', padding: '12px', background: '#4A90D9',
-                border: 'none', borderRadius: '8px', color: '#fff',
-                fontSize: '14px', fontWeight: 700, cursor: submitting ? 'not-allowed' : 'pointer',
-                opacity: submitting ? 0.7 : 1,
-              }}
-            >
-              {submitting ? '확인 중...' : '✅ claude login 완료했습니다'}
-            </button>
-          </div>
+        {error && <p role="alert" style={{ color: color.error, fontSize: 12, marginTop: 12 }}>{error}</p>}
+        <button type="submit" style={{ ...button(color.accent, true), marginTop: 18, width: '100%', padding: 10 }}>Save</button>
+        {onCancel && (
+          <button type="button" onClick={onCancel} style={{ ...button(color.muted), marginTop: 8, width: '100%', padding: 10 }}>Cancel</button>
         )}
-
-        {/* Step: apikey */}
-        {step === 'apikey' && (
-          <div>
-            <button onClick={() => { setStep('choose'); setError(''); setApiKey(''); }} style={{ background: 'none', border: 'none', color: '#888', cursor: 'pointer', padding: '0 0 16px', fontSize: '12px' }}>
-              ← 뒤로
-            </button>
-            <div style={{ marginBottom: '12px', fontSize: '13px', color: '#aaa' }}>
-              <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer" style={{ color: '#4A90D9' }}>
-                console.anthropic.com
-              </a>
-              {' '}에서 API Key를 발급받으세요.
-            </div>
-            <input
-              type="password"
-              placeholder="sk-ant-api03-..."
-              value={apiKey}
-              onChange={e => setApiKey(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && handleApiKeySubmit()}
-              style={{
-                width: '100%', padding: '12px', boxSizing: 'border-box',
-                background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)',
-                borderRadius: '8px', color: '#fff', fontSize: '14px', marginBottom: '8px',
-                outline: 'none',
-              }}
-              autoFocus
-            />
-            {error && (
-              <div style={{ color: '#e94560', fontSize: '12px', marginBottom: '8px' }}>{error}</div>
-            )}
-            <button
-              onClick={handleApiKeySubmit}
-              disabled={submitting || !apiKey.trim()}
-              style={{
-                width: '100%', padding: '12px', background: '#2ecc71',
-                border: 'none', borderRadius: '8px', color: '#fff',
-                fontSize: '14px', fontWeight: 700,
-                cursor: submitting || !apiKey.trim() ? 'not-allowed' : 'pointer',
-                opacity: submitting || !apiKey.trim() ? 0.5 : 1,
-              }}
-            >
-              {submitting ? '저장 중...' : '🔑 API Key 저장'}
-            </button>
-          </div>
-        )}
-
-        <div style={{ marginTop: '24px', textAlign: 'center', fontSize: '11px', color: '#555' }}>
-          Claude Gather.town — AI 에이전트 시각화 도구
-        </div>
-      </div>
+      </form>
     </div>
   );
 }

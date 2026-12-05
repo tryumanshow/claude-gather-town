@@ -1,0 +1,38 @@
+appId: app.claude-gather-town
+productName: Claude Gather Town
+directories:
+  output: release
+# Release workflow uploads here; a draft until someone publishes it.
+publish:
+  provider: github
+  releaseType: draft
+files:
+  - dist/**/*
+  - '!dist/**/*.map'
+  - package.json
+# The Claude Code binary (from the SDK's platform package) and node-pty's binaries must be real files to execute.
+asarUnpack:
+  - node_modules/@anthropic-ai/claude-agent-sdk-*/**
+  - node_modules/node-pty/**
+electronFuses:
+  # Claude Code is a native binary of its own, so nothing runs this app as Node.
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  # The renderer is Vite ES modules loaded from file://; a custom app:// protocol would let this go.
+  grantFileProtocolExtraPrivileges: true
+  # Flipping fuses breaks an ad-hoc signature, and macOS on arm64 kills such a binary; a signed build is re-signed anyway.
+  resetAdHocDarwinSignature: true
+mac:
+  category: public.app-category.developer-tools
+  hardenedRuntime: true
+  target: [dmg, zip]
+win:
+  target: [nsis]
+linux:
+  executableName: claude-gather-town
+  target: [AppImage]
+  category: Development

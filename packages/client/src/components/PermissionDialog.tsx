@@ -1,9 +1,9 @@
 import React, { useEffect } from 'react';
-import type { AgentPermissionPayload } from '@theater/shared';
+import type { PermissionView } from '../world/worldState.ts';
 
 interface Props {
-  request: AgentPermissionPayload | null;
-  onAnswer: (permissionId: string, approved: boolean) => void;
+  request: PermissionView | null;
+  onAnswer: (requestId: string, approved: boolean) => void;
 }
 
 const TOOL_ICONS: Record<string, string> = {
@@ -22,8 +22,8 @@ export function PermissionDialog({ request, onAnswer }: Props) {
   useEffect(() => {
     if (!request) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'y' || e.key === 'Y') onAnswer(request.permissionId, true);
-      if (e.key === 'n' || e.key === 'N' || e.key === 'Escape') onAnswer(request.permissionId, false);
+      if (e.key === 'y' || e.key === 'Y') onAnswer(request.requestId, true);
+      if (e.key === 'n' || e.key === 'N' || e.key === 'Escape') onAnswer(request.requestId, false);
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
@@ -31,7 +31,7 @@ export function PermissionDialog({ request, onAnswer }: Props) {
 
   if (!request) return null;
 
-  const icon = TOOL_ICONS[request.toolName] ?? '🔧';
+  const icon = TOOL_ICONS[request.tool] ?? '🔧';
 
   return (
     <div
@@ -70,7 +70,7 @@ export function PermissionDialog({ request, onAnswer }: Props) {
               Permission 요청
             </div>
             <div style={{ color: '#ddd', fontSize: '14px', marginTop: '3px', fontWeight: 600 }}>
-              {request.toolName}
+              {request.tool}
             </div>
           </div>
         </div>
@@ -88,13 +88,13 @@ export function PermissionDialog({ request, onAnswer }: Props) {
           wordBreak: 'break-all',
           lineHeight: '1.5',
         }}>
-          {request.description}
+          {request.summary}
         </div>
 
         {/* Buttons */}
         <div style={{ display: 'flex', gap: '10px' }}>
           <button
-            onClick={() => onAnswer(request.permissionId, true)}
+            onClick={() => onAnswer(request.requestId, true)}
             style={{
               flex: 1,
               background: 'rgba(46,204,113,0.15)',
@@ -120,7 +120,7 @@ export function PermissionDialog({ request, onAnswer }: Props) {
             ✅ 허용
           </button>
           <button
-            onClick={() => onAnswer(request.permissionId, false)}
+            onClick={() => onAnswer(request.requestId, false)}
             style={{
               flex: 1,
               background: 'rgba(231,76,60,0.15)',
@@ -149,7 +149,7 @@ export function PermissionDialog({ request, onAnswer }: Props) {
 
         <div style={{ color: '#444', fontSize: '10px', marginTop: '12px', textAlign: 'center' }}>
           <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#666' }}>Y</kbd> 허용 &middot;{' '}
-          <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#666' }}>N</kbd> / <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#666' }}>Esc</kbd> 거부 &middot; 30초 후 자동 거부
+          <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#666' }}>N</kbd> / <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#666' }}>Esc</kbd> 거부 &middot; 5분 후 자동 거부
         </div>
       </div>
     </div>

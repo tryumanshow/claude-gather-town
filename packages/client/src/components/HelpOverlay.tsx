@@ -1,135 +1,73 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect } from 'react';
+import { button, color } from '../ui/theme.ts';
 
-export function HelpOverlay() {
-  const [visible, setVisible] = useState(false);
+const SECTIONS: ReadonlyArray<{ title: string; rows: ReadonlyArray<readonly [string, string]> }> = [
+  {
+    title: 'Running work',
+    rows: [
+      ['📁 workspace', 'Pick the folder the team works in. Write runs need a git repository.'],
+      ['Read-only / Write', 'Read-only runs change nothing. Write runs work on their own branch; merge or discard when they finish.'],
+      ['Model', 'Pick the Claude model for the next run. The app remembers your choice.'],
+      ['Cancel', 'Stops the running agents at once.'],
+    ],
+  },
+  {
+    title: 'Keyboard',
+    rows: [
+      ['Enter', 'Run the prompt. Shift+Enter starts a new line.'],
+      ['↑ / ↓', 'Earlier prompts, in the prompt box.'],
+      ['/ or Enter', 'Jump to the prompt box from the map.'],
+      ['Esc', 'Leave the prompt box, or close this help.'],
+      ['Arrows / WASD', 'Walk your character (outside the prompt box).'],
+      ['Y / N', 'Allow or deny when an agent asks permission.'],
+      ['H or ?', 'This help.'],
+    ],
+  },
+  {
+    title: 'The office',
+    rows: [
+      ['Research Lab', 'Agents reading or searching files.'],
+      ['Code Workshop', 'Agents editing files.'],
+      ['Tool Forge', 'Agents running commands.'],
+      ['Planning Room', 'The lead handing out work.'],
+      ['Your Desk', 'Agents waiting for your permission.'],
+      ['Team Desks', 'Teammates not on the current run, dimmed.'],
+    ],
+  },
+];
 
-  // Toggle with 'H' key (only when not focused on input)
+/** Quick reference for the controls and the map. Closes on Esc or a click outside. */
+export function HelpOverlay({ onClose }: { onClose: () => void }) {
   useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'h' || e.key === 'H') {
-        const target = e.target as HTMLElement;
-        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
-        setVisible(v => !v);
-      }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose();
     };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, []);
-
-  if (!visible) {
-    return (
-      <button
-        onClick={() => setVisible(true)}
-        title="Show help (H)"
-        style={{
-          position: 'absolute',
-          top: 10,
-          right: 10,
-          background: 'rgba(22, 33, 62, 0.9)',
-          border: '1px solid #2a2a5e',
-          color: '#888',
-          width: '28px',
-          height: '28px',
-          cursor: 'pointer',
-          fontSize: '13px',
-          fontWeight: 700,
-          borderRadius: '6px',
-          zIndex: 100,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          transition: 'all 0.2s ease',
-        }}
-      >
-        ?
-      </button>
-    );
-  }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   return (
-    <div style={{
-      position: 'absolute',
-      top: 10,
-      right: 10,
-      background: 'rgba(13, 27, 42, 0.95)',
-      border: '1px solid #2a2a5e',
-      borderRadius: '10px',
-      padding: '14px 18px',
-      fontSize: '12px',
-      lineHeight: '1.7',
-      color: '#bbb',
-      zIndex: 100,
-      maxWidth: '320px',
-      backdropFilter: 'blur(10px)',
-      boxShadow: '0 4px 20px rgba(0,0,0,0.4)',
-      animation: 'fadeIn 0.2s ease',
-    }}>
-      <div style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: '10px',
-        paddingBottom: '8px',
-        borderBottom: '1px solid #1a1a4e',
-      }}>
-        <span style={{ color: '#e94560', fontWeight: 700, fontSize: '13px' }}>
-          Quick Reference
-        </span>
-        <button
-          onClick={() => setVisible(false)}
-          style={{
-            background: 'rgba(255,255,255,0.06)',
-            border: 'none',
-            color: '#666',
-            cursor: 'pointer',
-            fontSize: '11px',
-            borderRadius: '4px',
-            padding: '2px 8px',
-          }}
-        >
-          H
-        </button>
-      </div>
-
-      <div style={{ color: '#e94560', fontWeight: 600, fontSize: '11px', marginBottom: '3px' }}>Getting Started</div>
-      <div style={{ color: '#888', fontSize: '11px', marginBottom: '8px' }}>
-        1. 하단에서 모드 또는 Quick Action을 선택<br/>
-        2. 태스크를 입력하고 Send
-      </div>
-
-      <div style={{ color: '#f39c12', fontWeight: 600, fontSize: '11px', marginBottom: '3px' }}>Modes</div>
-      <div style={{ fontSize: '11px' }}><span style={{ color: '#4A90D9' }}>Single</span> — 1명이 집중 처리 (디버깅, 리팩토링)</div>
-      <div style={{ fontSize: '11px' }}><span style={{ color: '#2ECC71' }}>Subagent</span> — 여러 에이전트가 병렬 분담</div>
-      <div style={{ fontSize: '11px', marginBottom: '8px' }}><span style={{ color: '#E91E63' }}>Teams</span> — Morgan이 팀 구성 후 자율 협업</div>
-
-      <div style={{ color: '#f39c12', fontWeight: 600, fontSize: '11px', marginBottom: '3px' }}>Quick Actions</div>
-      <div style={{ fontSize: '11px' }}><span style={{ color: '#e94560' }}>Team Feature</span> — 기획 &rarr; 구현 &rarr; 리뷰 파이프라인</div>
-      <div style={{ fontSize: '11px' }}><span style={{ color: '#e74c3c' }}>Debug</span> — 버그 원인 분석 및 수정</div>
-      <div style={{ fontSize: '11px' }}><span style={{ color: '#2ecc71' }}>Explore</span> — 코드베이스 병렬 탐색</div>
-      <div style={{ fontSize: '11px' }}><span style={{ color: '#e67e22' }}>Code Review</span> — 품질/보안 검토</div>
-      <div style={{ fontSize: '11px', marginBottom: '8px' }}><span style={{ color: '#9b59b6' }}>Refactor</span> — 코드 구조 개선</div>
-
-      <div style={{ color: '#f39c12', fontWeight: 600, fontSize: '11px', marginBottom: '3px' }}>Tips</div>
-      <div style={{ fontSize: '11px', color: '#888' }}>
-        에이전트 이름을 언급하면 해당 에이전트가 응답<br/>
-        모드 없이 입력하면 Single 모드로 자동 실행
-      </div>
-
-      <div style={{
-        color: '#555',
-        fontSize: '10px',
-        borderTop: '1px solid #1a1a4e',
-        paddingTop: '8px',
-        marginTop: '8px',
-        lineHeight: '1.8',
-      }}>
-        <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#888', fontSize: '10px' }}>WASD</kbd> Move
-        &nbsp;&middot;&nbsp;
-        <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#888', fontSize: '10px' }}>Scroll</kbd> Zoom
-        &nbsp;&middot;&nbsp;
-        <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#888', fontSize: '10px' }}>H</kbd> Toggle help
-        &nbsp;&middot;&nbsp;
-        <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#888', fontSize: '10px' }}>/</kbd> Focus input
+    <div role="dialog" aria-label="Help" onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(5, 5, 15, 0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: 560, maxHeight: '80vh', overflow: 'auto', background: color.panel, border: `1px solid ${color.border}`, borderRadius: 12, padding: 24 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <h2 style={{ fontSize: 16 }}>Help</h2>
+          <button onClick={onClose} style={button(color.muted)}>Close</button>
+        </div>
+        {SECTIONS.map((section) => (
+          <section key={section.title} style={{ marginTop: 14 }}>
+            <h3 style={{ fontSize: 12, color: color.muted, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>{section.title}</h3>
+            <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
+              <tbody>
+                {section.rows.map(([key, what]) => (
+                  <tr key={key}>
+                    <td style={{ padding: '3px 12px 3px 0', whiteSpace: 'nowrap', fontWeight: 600, verticalAlign: 'top' }}>{key}</td>
+                    <td style={{ padding: '3px 0', color: color.muted }}>{what}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ))}
       </div>
     </div>
   );

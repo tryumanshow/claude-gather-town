@@ -7,30 +7,96 @@ on:
     branches: [main]
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        node-version: [20, 22]
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+      # The app runs on Electron 45's bundled Node 24; node:sqlite needs it.
+      - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 24
           cache: npm
+      - run: npm ci
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Type check
+        run: |
+          npx tsc --noEmit -p packages/protocol
+          npx tsc --noEmit -p packages/core
+          npx tsc --noEmit -p packages/client
+          npx tsc --noEmit -p packages/desktop
 
-      - name: Type check (shared)
-        run: npm run build -w @theater/shared
+      - name: Unit tests
+        run: npm test
 
-      - name: Type check (server)
-        run: npm run build -w @theater/server
+      - name: Dependency direction (hexagonal layers)
+        run: npm run lint:deps
 
-      - name: Type check & build (client)
-        run: npm run build -w @theater/client
+      # Only what ships is gated; build tooling (electron-builder) is not in the app.
+      - name: Audit shipped dependencies
+        run: npm audit --omit=dev
+
+  e2e:
+    # Launches the real Electron app (replay runtime, no API key) and drives it through the UI.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:e2e
+
+  package:
+    # Builds an unsigned, unpacked app per OS and checks that its binary can run the Claude Code CLI.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run pack -w @theater/desktop
+      - name: Packaged app carries a runnable Claude Code binary
+        shell: bash
+        run: |
+          cd packages/desktop/release
+          case "$RUNNER_OS" in
+            macOS)   res="$(ls -d mac*/'Claude Gather Town.app')/Contents/Resources"; exe=claude ;;
+            Windows) res="win-unpacked/resources"; exe=claude.exe ;;
+            Linux)   res="linux-unpacked/resources"; exe=claude ;;
+          esac
+          "$(ls "$res"/app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-*/$exe | head -1)" --version
+
+  live:
+    # Real Claude API runs (core smoke, app live E2E): after merges to main only, a few cents each.
+    # Without the ANTHROPIC_API_KEY repository secret the tests skip themselves.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Claude Agent SDK smoke
+        run: npx vitest run src/__tests__/sdk.smoke.test.ts
+        working-directory: packages/core
+      - name: App against the real API
+        run: npm run test:e2e -w @theater/desktop -- e2e/live.spec.ts
+      # The newest model needs a recent Claude Code; this catches an SDK that falls behind.
+      - name: Claude Agent SDK smoke on Fable 5.2
+        run: npx vitest run src/__tests__/sdk.smoke.test.ts -t gate
+        working-directory: packages/core
+        env:
+          CLAUDE_MODEL: claude-fable-5-2

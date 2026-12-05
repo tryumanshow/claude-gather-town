@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Phaser from 'phaser';
-import { WorldScene } from './game/scenes/WorldScene.ts';
-import { UIScene } from './game/scenes/UIScene.ts';
+import { IsoWorldScene } from './game/scenes/IsoWorldScene.ts';
 
 export function PhaserGame() {
   const gameRef = useRef<Phaser.Game | null>(null);
@@ -10,6 +9,7 @@ export function PhaserGame() {
 
   useEffect(() => {
     if (gameRef.current || !containerRef.current) return;
+    let observer: ResizeObserver | undefined;
 
     try {
       const config: Phaser.Types.Core.GameConfig = {
@@ -25,16 +25,21 @@ export function PhaserGame() {
           mode: Phaser.Scale.RESIZE,
           autoCenter: Phaser.Scale.CENTER_BOTH,
         },
-        scene: [WorldScene, UIScene],
+        scene: [IsoWorldScene],
       };
 
       gameRef.current = new Phaser.Game(config);
+      // The panel divider changes the map's width without a window resize; refit on any size change.
+      const container = containerRef.current;
+      observer = new ResizeObserver(() => gameRef.current?.scale.resize(container.clientWidth, container.clientHeight));
+      observer.observe(container);
     } catch (err) {
       console.error('Phaser init error:', err);
       setError(String(err));
     }
 
     return () => {
+      observer?.disconnect();
       gameRef.current?.destroy(true);
       gameRef.current = null;
     };

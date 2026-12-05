@@ -1,255 +1,77 @@
-# Claude Gather.town
+# Claude Gather Town
 
-A virtual office where AI agents collaborate visually. Watch a team of 14 specialized Claude-powered agents walk, meet, and code together in a Gather Town-style environment — powered entirely by the [Claude Code SDK](https://docs.anthropic.com/en/docs/claude-code-sdk).
+A desktop app that shows a Claude coding agent at work as a team in an isometric office. You give the lead a task on a folder you pick. Every character that moves is a real agent of that run, the lead or a subagent it starts, and where it walks shows what it is doing.
 
-![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue)
-![Phaser](https://img.shields.io/badge/Phaser-3.87-green)
-![React](https://img.shields.io/badge/React-18-61dafb)
-![Claude Code SDK](https://img.shields.io/badge/Claude_Code_SDK-0.2.71-blueviolet)
+Nothing on screen is simulated. The map and the panels are a projection of the run's recorded event log, so a restart or a replay shows exactly what happened.
 
-## Demo
+## The office
 
-https://github.com/user-attachments/assets/3a157622-352f-4942-9750-bfeab9d5e744
+- **Research Lab**: agents reading or searching files.
+- **Code Workshop**: agents editing files.
+- **Tool Forge**: agents running commands.
+- **Planning Room**: the lead handing out work; a new subagent gets its brief here before it starts.
+- **Your Desk**: agents waiting for your permission or your answer come here, and the lead brings its reply when you message it.
+- **Team Desks**: the 13 teammates who are not on the current run sit here, dimmed.
+- **You**: your own character, walked with the arrow keys or WASD.
 
-## What is this?
+Effects follow real events: an agent arriving, changing state, finishing or leaving; the tool it uses; speech bubbles; mail when work is handed out and when a report comes back. Around the office is an office floor by default, or a night garden, or a picture you upload (Map menu).
 
-Type a natural language command, and the system:
+## Running work
 
-1. **Classifies** your intent (chat vs. work) using a lightweight Claude Code SDK call
-2. **Selects** the best agent(s) based on skill matching
-3. **Executes** the task via Claude Code SDK with real file operations (Read, Edit, Write, Bash, Grep, etc.)
-4. **Visualizes** everything — agents walk between zones, hold meetings, and update a live task board
+- **Read-only run**: the agent may read and search the folder. It cannot edit files or run commands.
+- **Write run**: the agent works in its own git worktree on a `gather/<run>` branch. Edits inside it are allowed; commands, network access and reads outside the folder ask you first. When the run ends you **merge** the branch into your checkout or **discard** it. A merge conflict or a rejecting pre-commit hook keeps the worktree so you can resolve it.
+- **Model**: Fable 5.2 (the default), Opus 5.5, Sonnet 5.5 or Haiku 5.5, per run.
+- **How the work is split**: Lead decides, Single (no subagents), Subagents ×N in parallel, or Team. The same from the prompt: `/single …`, `/subagent --parallel 3 …`, `/team --size 2 --roles frontend,qa …`. Quick actions start common work: Team Feature, Debug, Explore, Code Review, Refactor.
+- **Conversations**: a new prompt in the same folder continues the previous conversation; **New session** starts over.
+- **During a run**: what you type goes to the lead as a message. The lead's questions open a dialog; permission requests ask you with Y / N.
+- **Budget**: each run has a turn, cost and time limit; Cancel stops it at once.
 
-All AI interactions — from intent classification to multi-agent orchestration — use the `@anthropic-ai/claude-agent-sdk` `query()` function. There are no direct Anthropic API calls.
+## The side panel and the screen
 
-## Execution Modes
+- Team cards: each agent's role, what it is doing and its latest step.
+- Task board: the agents' own task list as To do, Doing and Done.
+- The run log, turn and cost meters, and the files the run changed or read.
+- **IDE** view: a file tree, tabs and read-only highlighted code. With Follow agents on, files the agents touch open by themselves.
+- **Past runs**: open any earlier run and replay it at 0.5× to 3×.
+- A terminal in the workspace, a resizable and collapsible panel, and help with H or ?.
 
-All three modes directly call the Claude Code SDK's [subagents and agent teams](https://code.claude.com/docs/en/agent-teams) capabilities — the same multi-agent primitives available in the SDK.
+## Folders
 
-### Single
+- **Open folder…** in the workspace menu picks a folder in the OS dialog. Runs, the terminal and the file viewer only reach folders picked this way.
+- **New project folder…** makes a git repository with a first commit, ready for write runs.
+- The last ten picked folders can be reopened from the same menu.
 
-One agent works alone on the task. Brain selects the best-fit agent by skill matching and that agent runs a single `AgentSession` (SDK `query()` call). Best for focused, scoped work.
+## Requirements
 
-**Use cases**: Debugging, quick fixes, single-file edits, code explanations
+- macOS, Windows or Linux. Write runs need `git` on PATH and a folder that is a git repository.
+- Model credentials, one of: an Anthropic API key, Amazon Bedrock, or Google Vertex AI. They are stored encrypted with the OS keychain (Electron `safeStorage`) and can be changed later with ⚙️. Claude.ai subscription login is not supported.
+- No separate Node.js or Claude Code install: the app ships Claude Code for its platform.
 
-### Subagent — Star Pattern
+## Develop
 
-Morgan (CTO) orchestrates 2-4 agents using the SDK's **subagent** spawning. The visual choreography follows a **star pattern**: all agents huddle briefly, scatter to their desks, work independently, then report back to Morgan one by one.
-
-```
-Standup huddle → Scatter to desks → Parallel SDK work → Individual report to Morgan → Return
-```
-
-Morgan's `AgentSession` runs with `enableRosterAgents: true`, registering each roster agent as an SDK `AgentDefinition`. The SDK spawns sub-agents on demand via the `Agent` tool. Best for tasks that benefit from multiple perspectives but can be parallelized.
-
-**Use cases**: Codebase exploration, multi-file analysis, broad code review
-
-### Teams — Relay Pattern
-
-Morgan orchestrates a full team collaboration using the SDK's **agent teams** pattern. The visual choreography follows a **relay pattern**: an extended meeting with discussion, sequential desk-to-desk handoffs between agents, SDK work, and a wrap-up meeting.
-
-```
-Full meeting → Relay desk visits → SDK work → Wrap-up meeting → Return
-```
-
-The relay handoffs create visible cross-office movement — agent[i] visits agent[i+1]'s desk before work begins. Best for tasks that require coordinated, interdependent work.
-
-**Use cases**: Feature development, complex refactors, cross-cutting changes
-
-## The Team (14 Agents)
-
-| Zone | Agent | Role | Skills |
-|------|-------|------|--------|
-| Planning | **Morgan** | CTO / Tech Lead | Architecture, Code Review, System Design |
-| Planning | **Sujin** | Product Manager | Product, Roadmap, PRD, User Story |
-| Code Workshop | **Alex** | Frontend Engineer | React, TypeScript, CSS, UI/UX |
-| Code Workshop | **Jordan** | Backend Engineer | Node.js, Python, API, Database |
-| Code Workshop | **Hana** | Full-Stack Developer | React, Node.js, API, End-to-End |
-| Code Workshop | **Taeho** | Mobile Engineer | iOS, Android, React Native, Flutter |
-| Review Room | **Riley** | QA Engineer | Testing, E2E, Coverage, Bug Analysis |
-| Review Room | **Yuna** | UI/UX Designer | Design, Figma, Prototype, Accessibility |
-| Research Lab | **Casey** | Data Engineer | Pipeline, ETL, BigQuery, Spark |
-| Research Lab | **Seungwoo** | AI/ML Engineer | PyTorch, LLM, NLP, Training |
-| Research Lab | **Dana** | Security Engineer | OWASP, Auth, Vulnerability, Audit |
-| Tool Forge | **Sam** | DevOps / SRE | Docker, CI/CD, AWS, Kubernetes |
-| Tool Forge | **Minjun** | Platform Engineer | SDK, DX, Build System, Tooling |
-| Message Center | **Nari** | Technical Writer | API Docs, Guide, README, Tutorial |
-
-Each agent has a unique system prompt, skill set, and home zone. The [Brain](#how-it-works) automatically selects the best agent(s) for each task.
-
-## Quick Start
-
-### Prerequisites
-
-- Node.js 20+
-- `claude` CLI installed and logged in ([Claude Code](https://docs.anthropic.com/en/docs/claude-code))
-
-### Authentication
-
-The app uses **Claude Code OAuth** — the same authentication as the `claude` CLI. No separate API key is needed.
-
-On first launch, a setup screen appears with two options:
-
-1. **OAuth (recommended)**: If `claude` CLI is already logged in, click "Use Claude Code OAuth" and you're done.
-2. **API Key (fallback)**: Paste an `ANTHROPIC_API_KEY` (`sk-ant-...`) directly. This is saved to `.env` for persistence.
-
-### Setup
+Needs Node.js 24.
 
 ```bash
-git clone https://github.com/tryumanshow/claude-gather-town.git
-cd claude-gather-town
-npm install
-
-# Start dev server (server + client)
-npm run dev
+npm ci
+npm start            # build and launch the desktop app
+npm test             # unit tests, every package
+npm run test:e2e     # launch the real app (recorded agent, no API key) and drive it through the UI
+npm run lint:deps    # core layering rules
+npm run dist         # installers into packages/desktop/release (unsigned without signing credentials)
 ```
 
-Open `http://localhost:5173` in your browser.
+With `ANTHROPIC_API_KEY` set, `packages/core/src/__tests__/sdk.smoke.test.ts` and `packages/desktop/e2e/live.spec.ts` run against the real API (a few cents each). `GATHER_MODEL=<model id>` sets the model when a run does not pick one.
 
-### First Steps
+To release, set the version in `packages/desktop/package.json` and push the tag `v<version>`; CI builds installers for every OS into a draft GitHub release. Builds are signed and notarized only once the signing secrets listed in `.github/workflows/release.yml` are added.
 
-1. Complete auth on the **SetupScreen** (OAuth or API key)
-2. Select a repository in the **RepoBar** (top-right of the panel)
-3. Choose a mode (**Single** / **Subagent** / **Teams**) or a Quick Action chip
-4. Type a task and press Send
-5. Watch agents collaborate in real time
+| Package | What it is |
+|---|---|
+| `packages/protocol` | Commands, events, the team roster and the renderer API as zod schemas. The only contract between processes. |
+| `packages/core` | Run lifecycle, permission policy, work splits, event store, git worktrees, Claude Agent SDK adapter. No Electron. |
+| `packages/desktop` | Electron main process, preload, agent host, terminal host, folder registry and file viewer access. |
+| `packages/client` | The renderer: React panels and the Phaser map, both drawn from the event log. |
 
-## Architecture
-
-```
-claude-gather-town/
-├── packages/
-│   ├── shared/          # Types, agent roster, protocol, zone config
-│   │   ├── types.ts              # AgentData, TaskData, AgentType, ServerMessage, etc.
-│   │   ├── protocol.ts           # WebSocket message protocol (22+ server, 12+ client types)
-│   │   ├── agentRoster.ts        # 14 agent definitions (RosterAgent[])
-│   │   ├── zoneConfig.ts         # 8 zone definitions (tile coordinates)
-│   │   ├── uiConfig.ts           # TILE_SIZE, AGENT_COLORS, AGENT_NAMES, TIMING
-│   │   └── utils.ts              # getZoneCenter()
-│   ├── server/          # Express + WebSocket server, Claude Code SDK integration
-│   │   ├── index.ts              # Express server + WebSocket handlers
-│   │   ├── SimulationEngine.ts   # World state management + event dispatch
-│   │   ├── WorldState.ts         # In-memory agent/task/message store
-│   │   ├── RealExecutionEngine.ts # Brain → mode router → SDK execution
-│   │   ├── CommandParser.ts      # NLP-lite command parsing
-│   │   ├── RepoManager.ts        # Working directory + git status tracking
-│   │   ├── AwarenessManager.ts   # Per-agent codebase awareness
-│   │   ├── BackgroundAnalyzer.ts  # AI-powered floor plan seat detection
-│   │   ├── SeatStore.ts          # Persist agent seats to JSON
-│   │   ├── roster/
-│   │   │   ├── Brain.ts          # Intent classification + agent selection (SDK)
-│   │   │   └── pickAgents.ts     # Skill-based agent scoring
-│   │   └── anthropic/
-│   │       ├── AgentSession.ts   # Claude Code SDK query() wrapper
-│   │       └── EventMapper.ts    # SDK events → Theater ServerMessage
-│   └── client/          # Phaser.js game + React UI
-│       ├── App.tsx               # Main layout (game + panels)
-│       ├── PhaserGame.tsx        # Phaser.Game initialization
-│       ├── ws-client.ts          # WebSocket client (auto-reconnect)
-│       ├── EventBus.ts           # React ↔ Phaser pub-sub
-│       ├── bg-db.ts              # IndexedDB for background image persistence
-│       ├── game/
-│       │   ├── scenes/WorldScene.ts  # Map rendering, agent sprites, movement
-│       │   ├── SpriteGenerator.ts    # Procedural 16×24 character sprites
-│       │   ├── TileGenerator.ts      # Procedural 32×32 tileset
-│       │   └── FurnitureGenerator.ts # Procedural furniture placement
-│       └── components/
-│           ├── CommandInput.tsx       # Mode buttons + quick actions + input
-│           ├── TaskBoard.tsx          # Kanban board (Todo/Doing/Done)
-│           ├── CCLogPanel.tsx         # Claude Code execution log
-│           ├── IDEView.tsx            # Monaco editor + file explorer + terminal
-│           ├── RepoBar.tsx            # Repository selector
-│           ├── AgentStatus.tsx        # Agent status display
-│           ├── SetupScreen.tsx        # Auth setup (API key / OAuth)
-│           ├── PermissionDialog.tsx   # Tool use approval dialog
-│           ├── HelpOverlay.tsx        # Help text overlay
-│           ├── QuestionOverlay.tsx    # Lead question overlay
-│           └── ConnectionOverlay.tsx  # Connection status indicator
-```
-
-### How It Works
-
-```
-User Input (CommandInput)
-    ↓
-Brain (Claude Code SDK, maxTurns: 1)
-    ├── intent: chat  →  Agent walks to player → chat bubble → walks back
-    └── intent: work  →  Mode Router
-                            ├── Single    → 1 AgentSession (SDK query)
-                            ├── Subagent  → Morgan orchestrates N SDK sub-agents
-                            └── Teams     → Morgan uses TeamCreate/TaskCreate/SendMessage
-                         ↓
-                     AgentSession.run() → SDK query() → EventMapper
-                         ↓
-                     ServerMessage events → WebSocket broadcast
-                         ↓
-                     Client: WorldScene (animation) + TaskBoard + CCLogPanel
-```
-
-### WebSocket Message Flow
-
-```
-Client → Server                    Server → Client
-─────────────────                  ─────────────────
-command (user input)               world:snapshot (full state sync)
-control (pause/resume/reset)       agent:spawn / agent:despawn
-repo:select (working dir)          agent:move / agent:state
-bg:analyze (floor plan image)      agent:tool / agent:text / agent:chat
-file:list / file:read              task:event (kanban updates)
-terminal:spawn/input/resize/kill   meeting:phase (gather/discuss/disperse)
-setup:set_apikey / check_oauth     sim:log / sim:status / sim:error
-permission:response                permission:request / question:ask
-```
-
-### Meeting Flow (Subagent / Teams)
-
-When multiple agents collaborate, a visible meeting sequence plays:
-
-1. **Gather** (600ms): Agents walk from home zones to the conference table (3+ agents) or sofa area (1-2 agents)
-2. **Discuss** (3000ms): Morgan announces the plan and selected team members
-3. **Disperse** (400ms): Agents return to their desks and begin parallel work
-
-## Features
-
-- **Virtual Office**: 2D pixel-art office with 8 zones — procedurally generated tileset, furniture, and character sprites
-- **Live Agent Movement**: Agents walk to relevant zones based on the tools they use
-- **Meeting Flow**: Multi-agent tasks trigger visible meetings (gather → discuss → disperse)
-- **Task Board**: Real-time Kanban board (Todo → Doing → Done) with agent color badges
-- **CC Execution Log**: Full Claude Code SDK tool usage log, color-coded by type
-- **IDE View**: Built-in IDE with Monaco Editor + file explorer + integrated terminal (xterm.js) — browse agent-generated code, inspect files, and run commands directly in the browser
-- **Custom Backgrounds**: Drag & drop floor plan images; AI detects desk positions and repositions agents
-- **Smart Agent Selection**: Skill-based matching picks the right agent(s) for each task
-- **Quick Actions**: One-click presets — Team Feature, Debug, Explore, Code Review, Refactor
-- **Multi-turn Chat**: Brain maintains conversation history for natural multi-turn dialogue
-- **Codebase Awareness**: Each agent's system prompt includes relevant file structure from the selected repo
-- **Permission Control**: Tool use approval dialog with 30-second auto-deny timeout
-- **Player Character**: Move with arrow keys; agents walk to your position for chat interactions
-
-## Environment Variables
-
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `ANTHROPIC_API_KEY` | No | API key fallback (not needed if using Claude Code OAuth) |
-| `WORKING_DIRECTORY` | No | Default working directory for agents |
-| `ANTHROPIC_MODEL` | No | Override model (default: auto-selected by SDK) |
-| `PERMISSION_MODE` | No | `acceptEdits` or `bypassPermissions` |
-
-## Scripts
-
-```bash
-npm run dev       # Start dev server (server:3001 + client:5173)
-npm run build     # Build all packages (shared → server → client)
-npm run clean     # Remove dist + node_modules
-```
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| **AI Engine** | Claude Code SDK (`@anthropic-ai/claude-agent-sdk` v0.2.71) |
-| **Frontend** | React 18, Phaser 3.87, Monaco Editor, xterm.js, Vite |
-| **Backend** | Express, WebSocket (ws), Node.js |
-| **Shared** | TypeScript 5.7 monorepo with npm workspaces |
+How the pieces fit and which rules they keep: [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ## License
 

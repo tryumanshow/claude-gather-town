@@ -1,0 +1,22 @@
+{
+  "name": "@theater/core",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "lint:deps": "depcruise src --config .dependency-cruiser.cjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "@theater/protocol": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "dependency-cruiser": "^16.10.4",
+    "vitest": "^5.1.2"
+  }
+}

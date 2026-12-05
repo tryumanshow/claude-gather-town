@@ -1,307 +1,216 @@
-import React, { useState, useRef, useCallback } from 'react';
-
-type ExecMode = 'single' | 'subagent' | 'teams';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import type { RunMode, Strategy } from '@theater/protocol';
+import { Model } from '@theater/protocol';
+import { historyStep } from '../ui/controls.ts';
+import { parseSlash } from '../ui/slash.ts';
+import { QUICK_ACTIONS, STRATEGY_CHOICES } from '../ui/strategies.ts';
+import { DEFAULT_MODEL, MODEL_HINT, MODEL_LABEL } from '../ui/models.ts';
+import { button, color } from '../ui/theme.ts';
 
 interface Props {
-  onSubmit: (command: string, mode: ExecMode | null) => void;
-  hasRepo?: boolean;  // true when a codebase is selected
+  disabled: boolean;
+  /** Why the input is disabled, shown as the placeholder. */
+  disabledReason?: string;
+  /** Earlier prompts, oldest first; ↑ and ↓ step through them. */
+  history: readonly string[];
+  /** The prompt of the run the next one continues, or null for a new conversation. */
+  continuing: string | null;
+  onNewSession: () => void;
+  /** A run is going: what you type goes to its lead as a message instead of starting a run. */
+  running: boolean;
+  onSubmit: (prompt: string, mode: RunMode, model: Model, strategy: Strategy | undefined) => void;
 }
 
-const MODE_OPTIONS: { mode: ExecMode; label: string; icon: string; color: string; desc: string; detail: string }[] = [
-  { mode: 'single',   label: 'Single',   icon: '👤', color: '#4A90D9', desc: '단일 에이전트', detail: '1명이 집중해서 처리\n빠르고 단순한 태스크에 적합' },
-  { mode: 'subagent', label: 'Subagent', icon: '🤖', color: '#2ECC71', desc: '병렬 서브에이전트', detail: '여러 에이전트가 동시에 분담\n독립적인 작업 병렬 처리에 적합' },
-  { mode: 'teams',    label: 'Teams',    icon: '👥', color: '#E91E63', desc: 'Claude Code 팀 협업', detail: 'Morgan이 팀 구성 후 에이전트 자율 조율\nClaude Code 네이티브 팀 도구 사용' },
-];
+const MODEL_KEY = 'gather.model';
 
-const QUICK_ACTIONS: { label: string; mode: ExecMode; color: string; icon: string; desc: string; detail: string; placeholder: string }[] = [
-  { label: 'Team Feature', mode: 'teams', color: '#e94560', icon: '🚀',
-    desc: '팀 전체가 협업하여 새 기능 구현', detail: '기획(CTO) → 구현(Dev) → 리뷰(QA) 파이프라인\nTeams 모드로 실행됩니다',
-    placeholder: '구현할 기능을 설명하세요...' },
-  { label: 'Debug', mode: 'single', color: '#e74c3c', icon: '🐛',
-    desc: '버그 원인 분석 및 수정', detail: '단일 에이전트가 집중 디버깅\n로그·스택트레이스 분석 후 패치',
-    placeholder: '디버깅할 버그를 설명하세요...' },
-  { label: 'Explore', mode: 'subagent', color: '#2ecc71', icon: '🔍',
-    desc: '코드베이스 병렬 탐색·분석', detail: '서브에이전트들이 동시에 코드 탐색\n아키텍처·의존성·패턴 파악',
-    placeholder: '탐색할 내용을 설명하세요...' },
-  { label: 'Code Review', mode: 'teams', color: '#e67e22', icon: '👁️',
-    desc: '코드 품질·보안·가독성 검토', detail: '팀 에이전트들이 관점별 리뷰\n보안·성능·유지보수성 분석',
-    placeholder: '리뷰할 대상을 설명하세요...' },
-  { label: 'Refactor', mode: 'single', color: '#9b59b6', icon: '♻️',
-    desc: '코드 구조 개선 및 정리', detail: '단일 에이전트가 리팩토링\n중복 제거·구조 개선·타입 정리',
-    placeholder: '리팩토링할 대상을 설명하세요...' },
-];
+/** What the next prompt does: message the running lead, continue the last conversation, or start a new one. */
+function SessionLine({ running, continuing, onNewSession }: { running: boolean; continuing: string | null; onNewSession: () => void }) {
+  if (running) return <span>💬 The run is going: what you send now goes to the lead, who reads it between steps.</span>;
+  if (!continuing) return <span>New conversation</span>;
+  return (
+    <>
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>⟲ Continues the conversation from “{continuing}”</span>
+      <button type="button" onClick={onNewSession} style={{ ...button(color.muted), padding: '2px 8px', fontSize: 11 }}>🔄 New session</button>
+    </>
+  );
+}
 
-export function CommandInput({ onSubmit, hasRepo = false }: Props) {
-  const [value, setValue] = useState('');
-  const [history, setHistory] = useState<string[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
-  const [focused, setFocused] = useState(false);
-  const [selectedMode, setSelectedMode] = useState<ExecMode | null>(null);
-  const [hoveredMode, setHoveredMode] = useState<ExecMode | null>(null);
-  const [hoveredAction, setHoveredAction] = useState<string | null>(null);
-  const [activeAction, setActiveAction] = useState<typeof QUICK_ACTIONS[0] | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+function placeholder(disabled: boolean, reason: string | undefined, running: boolean): string {
+  if (disabled) return reason ?? '';
+  if (running) return 'Message the lead…  (Enter to send)';
+  return 'What should the team do?  (Enter to run, Shift+Enter for a new line, ↑ for earlier prompts)';
+}
+const MAX_ROWS_PX = 160;
 
-  const doSubmit = useCallback(() => {
-    const cmd = value.trim();
-    if (!cmd) return;
-    onSubmit(cmd, selectedMode);
-    setHistory(prev => [...prev, cmd]);
-    setHistoryIndex(-1);
-    setValue('');
-    setActiveAction(null);
-    setSelectedMode(null);
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-    }
-  }, [value, selectedMode, onSubmit]);
+/** The model picked last time, if it is still one the app offers. */
+function savedModel(): Model {
+  const parsed = Model.safeParse(localStorage.getItem(MODEL_KEY));
+  return parsed.success ? parsed.data : DEFAULT_MODEL;
+}
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    doSubmit();
-  };
+/**
+ * Where the user asks for work. Enter sends, Shift+Enter starts a new line, and Enter while an
+ * input method is composing (Korean, Japanese, Chinese) only finishes the character. ↑ and ↓ on the
+ * first or last line recall earlier prompts. Read-only runs touch nothing; write runs work in their
+ * own worktree.
+ */
+export function CommandInput({ disabled, disabledReason, history, continuing, onNewSession, running, onSubmit }: Props) {
+  const [text, setText] = useState('');
+  const [mode, setMode] = useState<RunMode>('read');
+  const [model, setModel] = useState<Model>(savedModel);
+  const [choice, setChoice] = useState('auto');
+  /** A quick action's own split (e.g. Code Review's three reviewers); dropped when the picker changes. */
+  const [actionStrategy, setActionStrategy] = useState<Strategy | undefined>(undefined);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
+  const [draft, setDraft] = useState('');
+  const area = useRef<HTMLTextAreaElement>(null);
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Enter = submit, Shift+Enter = newline
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      doSubmit();
+  // Grow with the text, up to a few lines.
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, MAX_ROWS_PX)}px`;
+  }, [text]);
+
+  const submit = (): void => {
+    if (!text.trim() || disabled) return;
+    // While a run is going the text is a message to the lead, never a command.
+    const parsed = running ? { prompt: text.trim() } : parseSlash(text);
+    if ('error' in parsed) {
+      setProblem(parsed.error);
       return;
     }
+    setProblem(null);
+    const picked = STRATEGY_CHOICES.find((c) => c.id === choice)?.strategy;
+    onSubmit(parsed.prompt, mode, model, parsed.strategy ?? actionStrategy ?? picked);
+    setActionStrategy(undefined);
+    setText('');
+    setDraft('');
+    setHistoryIndex(null);
+  };
 
-    if (e.key === 'ArrowUp' && !value.includes('\n')) {
+  const recall = (direction: 'older' | 'newer'): void => {
+    const next = historyStep(history, historyIndex, direction);
+    if (historyIndex === null && next !== null) setDraft(text);
+    setHistoryIndex(next);
+    setText(next === null ? draft : history[next]!);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      const newIndex = historyIndex < history.length - 1 ? historyIndex + 1 : historyIndex;
-      setHistoryIndex(newIndex);
-      if (newIndex >= 0) setValue(history[history.length - 1 - newIndex]);
-    } else if (e.key === 'ArrowDown' && !value.includes('\n')) {
+      submit();
+      return;
+    }
+    const el = e.currentTarget;
+    const onFirstLine = !el.value.slice(0, el.selectionStart).includes('\n');
+    const onLastLine = !el.value.slice(el.selectionEnd).includes('\n');
+    if (e.key === 'ArrowUp' && onFirstLine && history.length > 0) {
       e.preventDefault();
-      const newIndex = historyIndex > 0 ? historyIndex - 1 : -1;
-      setHistoryIndex(newIndex);
-      setValue(newIndex >= 0 ? history[history.length - 1 - newIndex] : '');
+      recall('older');
+    } else if (e.key === 'ArrowDown' && onLastLine && historyIndex !== null) {
+      e.preventDefault();
+      recall('newer');
     }
   };
-
-  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setValue(e.target.value);
-    // Auto-resize textarea
-    const el = e.target;
-    el.style.height = 'auto';
-    el.style.height = Math.min(el.scrollHeight, 200) + 'px';
-  };
-
-  const handleChipClick = (action: typeof QUICK_ACTIONS[0]) => {
-    // If there's already text in the input, submit it with this action's mode
-    const cmd = value.trim();
-    if (cmd) {
-      onSubmit(cmd, action.mode);
-      setHistory(prev => [...prev, cmd]);
-      setValue('');
-      setActiveAction(null);
-      setSelectedMode(null);
-      if (textareaRef.current) textareaRef.current.style.height = 'auto';
-    } else {
-      // No text — set mode and focus input so user types the task description
-      const isSame = activeAction?.label === action.label;
-      setActiveAction(isSame ? null : action);
-      setSelectedMode(isSame ? null : action.mode);
-      textareaRef.current?.focus();
-    }
-  };
-
-  const activeMode = selectedMode ? MODE_OPTIONS.find(m => m.mode === selectedMode) : null;
-  const borderColor = activeMode ? activeMode.color : (focused ? '#e94560' : '#1a1a4e');
 
   return (
-    <div style={{ background: '#0d1b2a', borderTop: `1px solid ${borderColor}`, transition: 'border-color 0.2s ease', flexShrink: 0 }}>
-      {/* Mode selector + Quick actions row */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        padding: '8px 20px 0',
-        flexWrap: 'wrap',
-      }}>
-        {/* Mode buttons — 1.5x */}
-        <div style={{ display: 'flex', gap: '4px', marginRight: '8px' }}>
-          {MODE_OPTIONS.map(opt => {
-            const isActive = selectedMode === opt.mode;
-            const isHovered = hoveredMode === opt.mode;
-            return (
-              <div key={opt.mode} style={{ position: 'relative' }}>
-                <button
-                  onClick={() => setSelectedMode(isActive ? null : opt.mode)}
-                  onMouseEnter={() => setHoveredMode(opt.mode)}
-                  onMouseLeave={() => setHoveredMode(null)}
-                  style={{
-                    background: isActive ? `${opt.color}28` : (isHovered ? `${opt.color}18` : `${opt.color}10`),
-                    border: `${isActive ? '2px' : '1px'} solid ${isActive ? opt.color : (isHovered ? `${opt.color}80` : `${opt.color}55`)}`,
-                    borderRadius: '8px',
-                    color: isActive ? opt.color : (isHovered ? `${opt.color}ee` : `${opt.color}aa`),
-                    padding: isActive ? '3px 11px' : '4px 12px',
-                    fontSize: '12px',
-                    fontWeight: isActive ? 700 : 500,
-                    cursor: 'pointer',
-                    opacity: 1,
-                    transition: 'all 0.15s ease',
-                    fontFamily: 'inherit',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    boxShadow: isActive ? `0 0 12px ${opt.color}35` : 'none',
-                  }}
-                >
-                  <span>{opt.icon}</span>
-                  <span>{opt.label}</span>
-                </button>
-                {isHovered && (
-                  <div style={{
-                    position: 'absolute', bottom: 'calc(100% + 8px)', left: '50%',
-                    transform: 'translateX(-50%)',
-                    background: '#1a1a3e', border: `1px solid ${opt.color}60`,
-                    borderRadius: '8px', padding: '8px 12px',
-                    minWidth: '160px', zIndex: 300, pointerEvents: 'none',
-                    boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
-                  }}>
-                    <div style={{ color: opt.color, fontWeight: 700, fontSize: '11px', marginBottom: '4px' }}>
-                      {opt.icon} {opt.label}
-                    </div>
-                    <div style={{ color: '#aaa', fontSize: '11px', lineHeight: '1.5', whiteSpace: 'pre-line' }}>
-                      {opt.detail}
-                    </div>
-                    {/* Arrow */}
-                    <div style={{
-                      position: 'absolute', bottom: '-5px', left: '50%', transform: 'translateX(-50%)',
-                      width: 0, height: 0,
-                      borderLeft: '5px solid transparent', borderRight: '5px solid transparent',
-                      borderTop: `5px solid ${opt.color}60`,
-                    }} />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Divider */}
-        <div style={{ width: '1px', height: '20px', background: '#2a2a4e', flexShrink: 0 }} />
-
-        {/* Quick action chips — disabled when no repo */}
-        {QUICK_ACTIONS.map(action => {
-          const isHovered = hoveredAction === action.label;
-          const isActive = activeAction?.label === action.label;
-          return (
-            <div key={action.label} style={{ position: 'relative' }}>
-              <button
-                onClick={() => handleChipClick(action)}
-                onMouseEnter={() => setHoveredAction(action.label)}
-                onMouseLeave={() => setHoveredAction(null)}
-                style={{
-                  background: isActive ? `${action.color}35` : (isHovered ? `${action.color}30` : `${action.color}18`),
-                  border: `${isActive ? '2px' : '1px'} solid ${isActive ? action.color : (isHovered ? `${action.color}80` : `${action.color}40`)}`,
-                  color: action.color,
-                  borderRadius: '16px',
-                  padding: isActive ? '3px 13px' : '4px 14px',
-                  fontSize: '12px',
-                  fontWeight: isActive ? 700 : 500,
-                  cursor: 'pointer',
-                  opacity: 1,
-                  transition: 'all 0.15s ease',
-                  fontFamily: 'inherit',
-                }}
-              >
-                {action.icon} {action.label}
-              </button>
-              {isHovered && (
-                <div style={{
-                  position: 'absolute', bottom: 'calc(100% + 8px)', left: '50%',
-                  transform: 'translateX(-50%)',
-                  background: '#1a1a3e', border: `1px solid ${action.color}60`,
-                  borderRadius: '8px', padding: '8px 12px',
-                  minWidth: '200px', zIndex: 300, pointerEvents: 'none',
-                  boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
-                }}>
-                  <div style={{ color: action.color, fontWeight: 700, fontSize: '11px', marginBottom: '4px' }}>
-                    {action.icon} {action.label}
-                  </div>
-                  <div style={{ color: '#ccc', fontSize: '11px', marginBottom: '4px' }}>
-                    {action.desc}
-                  </div>
-                  <div style={{ color: '#888', fontSize: '10px', lineHeight: '1.5', whiteSpace: 'pre-line', borderTop: '1px solid #2a2a5e', paddingTop: '5px', marginTop: '4px' }}>
-                    {action.detail}
-                  </div>
-                  {/* Arrow */}
-                  <div style={{
-                    position: 'absolute', bottom: '-5px', left: '50%', transform: 'translateX(-50%)',
-                    width: 0, height: 0,
-                    borderLeft: '5px solid transparent', borderRight: '5px solid transparent',
-                    borderTop: `5px solid ${action.color}60`,
-                  }} />
-                </div>
-              )}
-            </div>
-          );
-        })}
+    <div style={{ borderTop: `1px solid ${color.border}`, background: color.panel }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px 0', fontSize: 11, color: color.muted }}>
+      <span data-testid="session" style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <SessionLine running={running} continuing={continuing} onNewSession={onNewSession} />
+      </span>
+      {!running && (
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
+          {QUICK_ACTIONS.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                setMode(action.mode);
+                setChoice(action.choice);
+                setActionStrategy(action.strategy);
+                setText(action.prefix);
+                area.current?.focus();
+              }}
+              style={{ ...button(color.muted), padding: '2px 8px', fontSize: 11 }}
+            >
+              {action.label}
+            </button>
+          ))}
+        </span>
+      )}
+      {problem && <span role="alert" style={{ color: color.error }}>{problem}</span>}
+    </div>
+    <form
+      onSubmit={(e) => { e.preventDefault(); submit(); }}
+      style={{ display: 'flex', alignItems: 'flex-end', gap: 8, padding: 12 }}
+    >
+      <div role="radiogroup" aria-label="Run mode" style={{ display: 'flex', gap: 4 }}>
+        {(['read', 'write'] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            aria-checked={mode === m}
+            title={m === 'read' ? 'The agent can read but not change files.' : 'The agent changes files in its own git worktree; you merge or discard after.'}
+            disabled={running}
+            onClick={() => setMode(m)}
+            style={button(m === 'write' ? color.warn : color.ok, mode === m)}
+          >
+            {m === 'read' ? 'Read-only' : 'Write'}
+          </button>
+        ))}
       </div>
-
-      {/* Input row — 1.5x, textarea for multiline */}
-      <form onSubmit={handleSubmit} style={{
-        display: 'flex',
-        alignItems: 'flex-end',
-        padding: '10px 20px 14px',
-      }}>
-        <span style={{
-          color: activeMode ? activeMode.color : (focused ? '#e94560' : '#555'),
-          marginRight: '16px',
-          fontWeight: 'bold',
-          fontSize: '20px',
-          transition: 'color 0.2s ease',
-          lineHeight: '1',
-          paddingBottom: '4px',
-        }}>&gt;</span>
-        <textarea
-          ref={textareaRef}
-          value={value}
-          onChange={handleChange}
-          onKeyDown={handleKeyDown}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          placeholder={activeAction ? `[${activeAction.icon} ${activeAction.label}] ${activeAction.placeholder}` : (activeMode ? `[${activeMode.label}] ${activeMode.desc}...` : 'Say hi, or describe a task... (Shift+Enter for newline)')}
-          rows={1}
-          style={{
-            flex: 1,
-            background: 'transparent',
-            border: 'none',
-            color: '#e0e0e0',
-            fontSize: '16px',
-            fontFamily: 'inherit',
-            outline: 'none',
-            padding: '8px 0',
-            resize: 'none',
-            overflow: 'hidden',
-            lineHeight: '1.3',
-          }}
-        />
-        <button
-          type="submit"
-          style={{
-            background: value.trim() ? (activeMode?.color || '#e94560') : '#2a2a4e',
-            border: 'none',
-            borderRadius: '8px',
-            color: value.trim() ? '#fff' : '#555',
-            padding: '10px 24px',
-            fontSize: '14px',
-            fontWeight: 600,
-            cursor: value.trim() ? 'pointer' : 'default',
-            transition: 'all 0.2s ease',
-            marginLeft: '16px',
-            letterSpacing: '0.5px',
-            flexShrink: 0,
-          }}
-        >
-          Send
-        </button>
-      </form>
+      <select
+        aria-label="Model"
+        disabled={running}
+        value={model}
+        title={MODEL_HINT[model]}
+        onChange={(e) => {
+          const next = Model.parse(e.target.value);
+          setModel(next);
+          localStorage.setItem(MODEL_KEY, next);
+        }}
+        style={{ alignSelf: 'stretch', padding: '0 8px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 13 }}
+      >
+        {Model.options.map((m) => <option key={m} value={m}>{MODEL_LABEL[m]}</option>)}
+      </select>
+      <select
+        aria-label="Work"
+        disabled={running}
+        value={choice}
+        title="Who does the work: the lead alone, parallel subagents, or the team. /single, /subagent and /team in the prompt do the same."
+        onChange={(e) => {
+          setChoice(e.target.value);
+          setActionStrategy(undefined);
+        }}
+        style={{ alignSelf: 'stretch', padding: '0 8px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 13 }}
+      >
+        {STRATEGY_CHOICES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+      </select>
+      <textarea
+        ref={area}
+        aria-label="Prompt"
+        rows={1}
+        value={text}
+        disabled={disabled}
+        placeholder={placeholder(disabled, disabledReason, running)}
+        onChange={(e) => {
+          setText(e.target.value);
+          setHistoryIndex(null);
+          setProblem(null);
+        }}
+        onKeyDown={onKeyDown}
+        style={{ flex: 1, resize: 'none', padding: '8px 12px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 14, fontFamily: 'inherit', lineHeight: 1.4 }}
+      />
+      <button type="submit" disabled={disabled || !text.trim()} style={button(color.accent, true)}>{running ? 'Send' : 'Run'}</button>
+    </form>
     </div>
   );
 }

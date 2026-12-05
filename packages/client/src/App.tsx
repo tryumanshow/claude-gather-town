@@ -1,495 +1,296 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { useDraggableResize } from './hooks/useDraggableResize.ts';
-import { saveBgImage, loadBgImage, clearBgImage, saveDefaultBgImage, loadDefaultBgImage } from './bg-db.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { AuthStatus, EventEnvelope, Model, ModelAuth, RunMode, Strategy } from '@theater/protocol';
 import { PhaserGame } from './PhaserGame.tsx';
-import { CommandInput } from './components/CommandInput.tsx';
-import { CCLogPanel } from './components/CCLogPanel.tsx';
-import { AgentStatus } from './components/AgentStatus.tsx';
+import { RunSummary } from './components/RunSummary.tsx';
 import { TaskBoard } from './components/TaskBoard.tsx';
+import { TeamPanel } from './components/TeamPanel.tsx';
+import { CommandInput } from './components/CommandInput.tsx';
 import { HelpOverlay } from './components/HelpOverlay.tsx';
-import { QuestionOverlay } from './components/QuestionOverlay.tsx';
-import { PermissionDialog } from './components/PermissionDialog.tsx';
-import { SetupScreen } from './components/SetupScreen.tsx';
-import { ConnectionOverlay } from './components/ConnectionOverlay.tsx';
-import { RepoBar } from './components/RepoBar.tsx';
 import { IDEView } from './components/IDEView.tsx';
-import { HeaderBar } from './components/HeaderBar.tsx';
-import { wsClient } from './ws-client.ts';
-import { EventBus } from './EventBus.ts';
-import { processDroppedImage } from './utils/imageProcessing.ts';
-import { AUTH_STORAGE_KEY, loadSavedAuth, saveAuth } from './utils/authStorage.ts';
-import type { AgentPermissionPayload, AuthStatusPayload, LeadQuestionPayload, RepoStatusPayload, SimStatusPayload } from '@theater/shared';
+import { WorkspaceMenu } from './components/WorkspaceMenu.tsx';
+import { ReplayBar } from './components/ReplayBar.tsx';
+import { QuestionDialog } from './components/QuestionDialog.tsx';
+import { PermissionDialog } from './components/PermissionDialog.tsx';
+import { RunBar } from './components/RunBar.tsx';
+import { RunLog } from './components/RunLog.tsx';
+import { SetupScreen } from './components/SetupScreen.tsx';
+import { TerminalPanel } from './components/TerminalPanel.tsx';
+import { nextDelay, runChoices } from './ui/replay.ts';
+import { DEFAULT_SPLIT, clampSplit, continuation, folderName, isTyping, latestTouchedFile, promptHistory, viewerRoot, windowTitle } from './ui/controls.ts';
+import { button, color } from './ui/theme.ts';
+import { useWorld } from './ui/useWorld.ts';
+import { publishScene } from './world/sceneFeed.ts';
+import { sceneExtras, sceneModel } from './world/sceneModel.ts';
+import { WorldStore } from './world/store.ts';
+import { focusRun, project } from './world/worldState.ts';
+
+const api = window.gather;
+const store = new WorldStore(api);
+
+const SPLIT_KEY = 'gather.split';
+const SCREEN_KEY = 'gather.screen';
+const PANEL_KEY = 'gather.panelOpen';
+const TERMINAL_KEY = 'gather.terminalHeight';
+
+function savedNumber(key: string, fallback: number): number {
+  const value = Number(localStorage.getItem(key));
+  return localStorage.getItem(key) !== null && Number.isFinite(value) ? value : fallback;
+}
+
+/** Calls `onMove` with the pointer's position until the button is released. */
+function dragPointer(onMove: (e: PointerEvent) => void): void {
+  const up = (): void => {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', up);
+    document.body.style.cursor = '';
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', up);
+}
 
 export default function App() {
-  const [authStatus, setAuthStatus] = useState<AuthStatusPayload | null>(() => {
-    const saved = loadSavedAuth();
-    return saved?.configured ? saved : null;
-  });
-  const [connected, setConnected] = useState(false);
-  const [repoStatus, setRepoStatus] = useState<RepoStatusPayload | null>(null);
-  const [simStatus, setSimStatus] = useState<SimStatusPayload | null>(null);
-  const [questionData, setQuestionData] = useState<LeadQuestionPayload | null>(null);
-  const [permissionRequest, setPermissionRequest] = useState<AgentPermissionPayload | null>(null);
-  const [viewMode, setViewMode] = useState<'gather' | 'ide'>('gather');
-  const [panelOpen, setPanelOpen] = useState(true);
-  const [draggingOver, setDraggingOver] = useState(false);
-  const [hasBgImage, setHasBgImage] = useState(false);
-  const [splitRatio, setSplitRatio] = useState(0.5); // 50% game, 50% panel
-  const playerPosRef = useRef<{ x: number; y: number }>({ x: 640, y: 640 });
-  const dragCounterRef = useRef(0);
-  const splitContainerRef = useRef<HTMLDivElement>(null);
-  const isDraggingSplitRef = useRef(false);
-  const {
-    size: taskBoardHeight,
-    onMouseDown: handleTaskBoardResizeMouseDown,
-    isDraggingRef: isDraggingTaskBoardRef,
-  } = useDraggableResize({ direction: 'vertical', min: 80, max: 500, initial: 180, invert: true });
-  const rightPanelRef = useRef<HTMLDivElement>(null);
-
-  // Dynamic tab title
-  useEffect(() => {
-    const count = simStatus?.agentCount ?? 0;
-    const mode = simStatus?.mode || 'idle';
-    document.title = count > 0
-      ? `(${count}) ${mode} - Claude Gather.town`
-      : 'Claude Gather.town';
-  }, [simStatus]);
+  const world = useWorld(store);
+  const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [workspace, setWorkspace] = useState<string | null>(null);
+  const [showTerminal, setShowTerminal] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [editingAuth, setEditingAuth] = useState(false);
+  /** False until past runs have loaded; the map skips their effects. */
+  const [live, setLive] = useState(false);
+  /** A past run being looked at or replayed; null shows what is happening now. */
+  const [view, setView] = useState<{ runId: string; events: EventEnvelope[]; index: number; playing: boolean; speed: number } | null>(null);
+  /** Set by New session: the next prompt starts a new conversation instead of continuing. */
+  const [freshSession, setFreshSession] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [screen, setScreen] = useState<'office' | 'ide'>(() => (localStorage.getItem(SCREEN_KEY) === 'ide' ? 'ide' : 'office'));
+  const [split, setSplit] = useState(() => clampSplit(savedNumber(SPLIT_KEY, DEFAULT_SPLIT)));
+  const [panelOpen, setPanelOpen] = useState(() => localStorage.getItem(PANEL_KEY) !== 'false');
+  const [terminalHeight, setTerminalHeight] = useState(() => savedNumber(TERMINAL_KEY, 260));
+  const [terminalSession, setTerminalSession] = useState(0);
+  const body = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    wsClient.connect();
-
-    const onConnected = () => {
-      setConnected(true);
-      loadBgImage().then(async savedBg => {
-        const bgToUse = savedBg ?? await (async () => {
-          // No saved bg — fetch the bundled default and persist it
-          try {
-            const res = await fetch('/bg-default.jpg');
-            const blob = await res.blob();
-            return await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(reader.result as string);
-              reader.onerror = reject;
-              reader.readAsDataURL(blob);
-            }).then(async dataUrl => {
-              await saveBgImage(dataUrl).catch(() => {});
-              await saveDefaultBgImage(dataUrl).catch(() => {});
-              return dataUrl;
-            });
-          } catch { return null; }
-        })();
-        if (!bgToUse) return;
-        setHasBgImage(true);
-        EventBus.emit('bg:set', bgToUse);
-        const img = new Image();
-        img.onload = () => {
-          wsClient.send({
-            type: 'bg:analyze',
-            payload: { imageData: bgToUse, imageWidth: img.naturalWidth, imageHeight: img.naturalHeight },
-          });
-        };
-        img.src = bgToUse;
-      }).catch(() => {});
-    };
-    const onDisconnected = () => setConnected(false);
-    const onStatus = (payload: SimStatusPayload) => {
-      setSimStatus(payload);
-    };
-    const onQuestion = (payload: LeadQuestionPayload) => {
-      setQuestionData(payload);
-    };
-    const onPosition = (pos: { x: number; y: number }) => {
-      playerPosRef.current = pos;
-    };
-    const onRepoStatus = (payload: RepoStatusPayload) => {
-      setRepoStatus(payload);
-    };
-    const onPermission = (payload: AgentPermissionPayload) => {
-      setPermissionRequest(payload);
-    };
-    const onAuthStatus = (payload: AuthStatusPayload) => {
-      if (payload.configured) {
-        saveAuth(payload);
-        setAuthStatus(payload);
-      } else {
-        // Only show setup screen if no saved auth in localStorage
-        const saved = loadSavedAuth();
-        if (!saved?.configured) setAuthStatus(payload);
-      }
-    };
-
-    EventBus.on('ws:connected', onConnected);
-    EventBus.on('ws:disconnected', onDisconnected);
-    EventBus.on('ws:sim:status', onStatus);
-    EventBus.on('ws:lead:question', onQuestion);
-    EventBus.on('player:position', onPosition);
-    EventBus.on('ws:repo:status', onRepoStatus);
-    EventBus.on('ws:agent:permission', onPermission);
-    EventBus.on('ws:setup:auth_status', onAuthStatus);
-
-    return () => {
-      EventBus.off('ws:connected', onConnected);
-      EventBus.off('ws:disconnected', onDisconnected);
-      EventBus.off('ws:sim:status', onStatus);
-      EventBus.off('ws:lead:question', onQuestion);
-      EventBus.off('player:position', onPosition);
-      EventBus.off('ws:repo:status', onRepoStatus);
-      EventBus.off('ws:agent:permission', onPermission);
-      EventBus.off('ws:setup:auth_status', onAuthStatus);
-    };
-  }, []);
-
-  const handleQuestionAnswer = useCallback((optionIndex: number) => {
-    if (questionData) {
-      wsClient.send({ type: 'question:answer', payload: { questionId: questionData.id, optionIndex } });
-      setQuestionData(null);
-    }
-  }, [questionData]);
-
-  const handlePermissionAnswer = useCallback((permissionId: string, approved: boolean) => {
-    wsClient.send({ type: 'player:permission_answer', payload: { permissionId, approved } });
-    setPermissionRequest(null);
-  }, []);
-
-  const handleSendApiKey = useCallback((apiKey: string) => {
-    wsClient.send({ type: 'setup:set_apikey', payload: { apiKey } });
-  }, []);
-
-  const handleCheckOAuth = useCallback(() => {
-    wsClient.send({ type: 'setup:check_oauth', payload: {} });
-  }, []);
-
-  const handleResetAuth = useCallback(() => {
-    localStorage.removeItem(AUTH_STORAGE_KEY);
-    // Show SetupScreen — claudeInstalled hint stays true for UX
-    setAuthStatus({ configured: false, claudeInstalled: true, method: undefined });
-  }, []);
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
-  }, []);
-
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    dragCounterRef.current++;
-    setDraggingOver(true);
-  }, []);
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    dragCounterRef.current--;
-    if (dragCounterRef.current <= 0) {
-      dragCounterRef.current = 0;
-      setDraggingOver(false);
-    }
-  }, []);
-
-  const handleDrop = useCallback(async (e: React.DragEvent) => {
-    e.preventDefault();
-    dragCounterRef.current = 0;
-    setDraggingOver(false);
-    const file = e.dataTransfer.files[0];
-    if (!file || !file.type.startsWith('image/')) return;
-    const { dataUrl, width, height } = await processDroppedImage(file);
-    await saveBgImage(dataUrl);
-    await saveDefaultBgImage(dataUrl);  // persist as default for Reset BG
-    setHasBgImage(true);
-    EventBus.emit('bg:set', dataUrl);
-    wsClient.send({
-      type: 'bg:analyze',
-      payload: { imageData: dataUrl, imageWidth: width, imageHeight: height, force: true },
+    void api.auth.status().then(setAuth);
+    let stop: (() => void) | undefined;
+    void store.start().then((unsubscribe) => {
+      stop = unsubscribe;
+      setLive(true);
     });
+    return () => stop?.();
   }, []);
 
-  const handleResetBg = useCallback(async () => {
-    const defaultBg = await loadDefaultBgImage().catch(() => null);
-    if (defaultBg) {
-      await saveBgImage(defaultBg).catch(() => {});
-      setHasBgImage(true);
-      EventBus.emit('bg:set', defaultBg);
-      // Re-apply cached seat positions (no force = uses bg-seats.json cache)
-      const img = new Image();
-      img.onload = () => {
-        wsClient.send({
-          type: 'bg:analyze',
-          payload: { imageData: defaultBg, imageWidth: img.naturalWidth, imageHeight: img.naturalHeight },
-        });
-      };
-      img.src = defaultBg;
-    } else {
-      // No custom default saved — restore bundled default image
-      try {
-        const res = await fetch('/bg-default.jpg');
-        const blob = await res.blob();
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-        await saveBgImage(dataUrl).catch(() => {});
-        await saveDefaultBgImage(dataUrl).catch(() => {});
-        setHasBgImage(true);
-        EventBus.emit('bg:set', dataUrl);
-        const img = new Image();
-        img.onload = () => {
-          wsClient.send({
-            type: 'bg:analyze',
-            payload: { imageData: dataUrl, imageWidth: img.naturalWidth, imageHeight: img.naturalHeight },
-          });
-        };
-        img.src = dataUrl;
-      } catch {
-        clearBgImage().catch(() => {});
-        setHasBgImage(false);
-        EventBus.emit('bg:clear');
-      }
-    }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (isTyping() || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'h' || e.key === 'H' || e.key === '?') setShowHelp((open) => !open);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Draggable split divider handlers
-  const handleSplitMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    isDraggingSplitRef.current = true;
+
+  const history = useMemo(() => promptHistory(world), [world]);
+
+  const dragSplit = useCallback((): void => {
     document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-
-    const onMouseMove = (ev: MouseEvent) => {
-      if (!isDraggingSplitRef.current || !splitContainerRef.current) return;
-      const rect = splitContainerRef.current.getBoundingClientRect();
-      const ratio = (ev.clientX - rect.left) / rect.width;
-      setSplitRatio(Math.max(0.25, Math.min(0.85, ratio)));
-    };
-    const onMouseUp = () => {
-      isDraggingSplitRef.current = false;
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-    };
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-  }, []);
-
-  const handleCommand = useCallback((cmd: string, mode: 'single' | 'subagent' | 'teams' | null = null) => {
-    if (cmd.startsWith('/speed ')) {
-      const value = parseFloat(cmd.replace('/speed ', ''));
-      wsClient.send({ type: 'control', payload: { action: 'speed', value } });
-      return;
-    }
-    if (cmd === '/reset') {
-      wsClient.send({ type: 'control', payload: { action: 'reset' } });
-      return;
-    }
-
-    EventBus.emit('player:chat', cmd);
-
-    wsClient.send({
-      type: 'command',
-      payload: {
-        raw: cmd,
-        playerX: playerPosRef.current.x,
-        playerY: playerPosRef.current.y,
-        ...(mode ? { mode } : {}),
-      },
+    dragPointer((e) => {
+      const box = body.current?.getBoundingClientRect();
+      if (!box) return;
+      const next = clampSplit((e.clientX - box.left) / box.width);
+      setSplit(next);
+      localStorage.setItem(SPLIT_KEY, String(next));
     });
   }, []);
 
+  const dragTerminal = useCallback((startY: number, startHeight: number): void => {
+    document.body.style.cursor = 'row-resize';
+    dragPointer((e) => {
+      const next = Math.min(600, Math.max(120, startHeight + (startY - e.clientY)));
+      setTerminalHeight(next);
+      localStorage.setItem(TERMINAL_KEY, String(next));
+    });
+  }, []);
+
+  const togglePanel = (): void => {
+    setPanelOpen((open) => {
+      localStorage.setItem(PANEL_KEY, String(!open));
+      return !open;
+    });
+  };
+
+  // While a past run is open, the map and panels show it, rebuilt from its events up to the replay position.
+  const shown = useMemo(() => (view ? project(view.events.slice(0, view.index)) : world), [view, world]);
+  const scene = useMemo(() => ({ agents: sceneModel(shown), ...sceneExtras(shown), live }), [shown, live]);
+  useEffect(() => {
+    document.title = windowTitle(shown);
+  }, [shown]);
+
+  // Replay: show the next event after its (shortened) real gap, divided by the speed.
+  useEffect(() => {
+    if (!view?.playing) return;
+    const delay = nextDelay(view.events, view.index, view.speed);
+    if (delay === null) {
+      setView({ ...view, playing: false });
+      return;
+    }
+    const timer = setTimeout(() => setView((now) => (now ? { ...now, index: now.index + 1 } : now)), delay);
+    return () => clearTimeout(timer);
+  }, [view]);
+
+  const openRun = useCallback(async (runId: string) => {
+    const events = await store.events(runId);
+    setView({ runId, events, index: events.length, playing: false, speed: 1 });
+  }, []);
+  useEffect(() => {
+    publishScene(scene);
+  }, [scene]);
+
+  const run = focusRun(shown);
+  const agents = useMemo(
+    () => (run ? Object.values(shown.agents).filter((a) => a.runId === run.runId).sort((a, b) => a.order - b.order) : []),
+    [shown, run],
+  );
+  const liveRun = focusRun(world);
+  const ideRoot = viewerRoot(shown, workspace);
+  const prompt = Object.values(world.permissions)[0] ?? null;
+  const question = Object.values(world.questions)[0] ?? null;
+
+  const send = useCallback(async (command: Record<string, unknown> & { kind: string }) => {
+    const result = await store.command(command);
+    setError(result.ok ? null : result.error);
+  }, []);
+
+  const pickWorkspace = useCallback(async () => {
+    const picked = await api.pickWorkspace();
+    if (picked) setWorkspace(picked);
+  }, []);
+
+  const saveAuth = useCallback(async (next: ModelAuth) => {
+    setAuth(await api.auth.set(next));
+    setEditingAuth(false);
+  }, []);
+
+  if (!auth) return null;
+  if (!auth.configured) return <SetupScreen onSave={saveAuth} problem={auth.problem} />;
+  if (editingAuth) return <SetupScreen onSave={saveAuth} onCancel={() => setEditingAuth(false)} />;
+
+  const busy = liveRun?.status === 'running';
+  const continueRunId = !workspace || freshSession ? null : continuation(world, workspace);
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100dvh',
-      width: '100vw',
-      position: 'fixed',
-      inset: 0,
-      background: '#0f0f23',
-    }}>
-      <HeaderBar
-        viewMode={viewMode}
-        setViewMode={setViewMode}
-        simStatus={simStatus}
-        connected={connected}
-        hasBgImage={hasBgImage}
-        onResetBg={handleResetBg}
-        onResetAuth={handleResetAuth}
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: color.bg, color: color.text }}>
+      <RunBar
+        run={run}
+        workspaceControl={
+          <WorkspaceMenu
+            workspace={workspace}
+            recent={() => api.recentWorkspaces()}
+            onPick={() => void pickWorkspace()}
+            onNew={() => void api.newWorkspace().then((picked) => picked && setWorkspace(picked))}
+            onOpenRecent={(path) => void api.openRecentWorkspace(path).then((picked) => picked && setWorkspace(picked))}
+          />
+        }
+        screen={screen}
+        onScreen={(next) => {
+          setScreen(next);
+          localStorage.setItem(SCREEN_KEY, next);
+        }}
+        onCancel={(runId) => void send({ kind: 'cancel_run', runId })}
+        onResolve={(runId, action) => void send({ kind: 'merge_run', runId, action })}
+        onSettings={() => setEditingAuth(true)}
+        onHelp={() => setShowHelp(true)}
+        runs={runChoices(world)}
+        onView={(runId) => void openRun(runId)}
       />
-
-      {/* Office view — always in normal flow, never changes layout */}
-      <div ref={splitContainerRef} style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
-
-        {/* IDE overlay — floats on top when active */}
-        {viewMode === 'ide' && (
-          <div style={{
-            position: 'absolute', inset: 0, zIndex: 50, display: 'flex',
-            background: '#1e1e1e',
-          }}>
-            <IDEView
-              ws={wsClient.getSocket()}
-              repoPath={repoStatus?.path || null}
-              onOpenFolder={(path) => {
-                wsClient.send({ type: 'repo:select', payload: { path, action: 'select' } });
-              }}
-            />
+      {view && (
+        <ReplayBar
+          view={{ runId: view.runId, prompt: world.runs[view.runId]?.prompt ?? '', shown: view.index, total: view.events.length, playing: view.playing, speed: view.speed }}
+          onPlay={() => setView({ ...view, index: view.index >= view.events.length ? 0 : view.index, playing: true })}
+          onPause={() => setView({ ...view, playing: false })}
+          onSpeed={(speed) => setView({ ...view, speed })}
+          onLive={() => setView(null)}
+        />
+      )}
+      {error && <div role="alert" style={{ padding: '6px 12px', background: '#3a1020', color: color.error, fontSize: 12 }}>{error}</div>}
+      <div ref={body} style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+        <div style={{ width: panelOpen ? `${split * 100}%` : '100%', minWidth: 0, position: 'relative' }}>
+          <div style={{ position: 'absolute', inset: 0, visibility: screen === 'office' ? 'visible' : 'hidden' }}>
+            <PhaserGame />
           </div>
-        )}
-        {/* Game canvas — left side */}
-        <div
-          style={{ width: panelOpen ? `${splitRatio * 100}%` : '100%', position: 'relative', minWidth: 0, transition: panelOpen ? undefined : 'width 0.3s ease' }}
-          onDragOver={handleDragOver}
-          onDragEnter={handleDragEnter}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-        >
-          <PhaserGame />
-          {authStatus && !authStatus.configured && (
-            <SetupScreen authStatus={authStatus} onSendApiKey={handleSendApiKey} onCheckOAuth={handleCheckOAuth} />
-          )}
-          <ConnectionOverlay />
-          {viewMode === 'gather' && <HelpOverlay />}
-          {viewMode === 'gather' && questionData && <QuestionOverlay data={questionData} onAnswer={handleQuestionAnswer} />}
-          {viewMode === 'gather' && <PermissionDialog request={permissionRequest} onAnswer={handlePermissionAnswer} />}
-          {draggingOver && (
-            <div style={{
-              position: 'absolute', inset: 0, zIndex: 100,
-              background: 'rgba(233,69,96,0.15)',
-              border: '3px dashed #e94560',
-              borderRadius: '8px',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              pointerEvents: 'none',
-            }}>
-              <span style={{
-                color: '#fff', fontSize: '18px', fontWeight: 700,
-                background: 'rgba(0,0,0,0.6)', padding: '12px 24px', borderRadius: '8px',
-              }}>
-                Drop image to set background
-              </span>
-            </div>
-          )}
-
-          {/* AgentStatus overlay — bottom-left of game canvas */}
-          <AgentStatus overlay />
-        </div>
-
-        {/* Draggable divider */}
-        {panelOpen && (
-          <div
-            onMouseDown={handleSplitMouseDown}
-            style={{
-              width: '6px',
-              cursor: 'col-resize',
-              background: 'linear-gradient(180deg, #2a2a5e 0%, #1a1a3e 50%, #2a2a5e 100%)',
-              flexShrink: 0,
-              position: 'relative',
-              zIndex: 10,
-              transition: 'background 0.15s ease',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.background = 'linear-gradient(180deg, #e94560 0%, #e9456080 50%, #e94560 100%)'; }}
-            onMouseLeave={e => {
-              if (!isDraggingSplitRef.current) {
-                e.currentTarget.style.background = 'linear-gradient(180deg, #2a2a5e 0%, #1a1a3e 50%, #2a2a5e 100%)';
-              }
-            }}
-          >
-            {/* Grip dots */}
-            <div style={{
-              position: 'absolute', top: '50%', left: '50%',
-              transform: 'translate(-50%, -50%)',
-              display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'center',
-            }}>
-              {[0, 1, 2].map(i => (
-                <div key={i} style={{ width: 3, height: 3, borderRadius: '50%', background: '#555' }} />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Right panel: CC Log + TaskBoard */}
-        <div
-          ref={rightPanelRef}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            width: panelOpen ? `${(1 - splitRatio) * 100}%` : '0',
-            minWidth: panelOpen ? 375 : 0,
-            transition: panelOpen ? undefined : 'width 0.3s ease, min-width 0.3s ease',
-            position: 'relative',
-            overflow: 'hidden',
-          }}>
-          {/* Panel toggle */}
+          {screen === 'ide' && ideRoot && <div style={{ position: 'absolute', inset: 0 }}><IDEView api={api} root={ideRoot} title={ideRoot === workspace || !workspace ? undefined : `${folderName(workspace)} · run worktree`} touched={latestTouchedFile(shown)} /></div>}
+          {screen === 'ide' && !ideRoot && <p style={{ padding: 16, color: color.muted }}>Pick a workspace to browse its files.</p>}
           <button
-            onClick={() => setPanelOpen(v => !v)}
-            style={{
-              position: 'absolute',
-              left: '-20px',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              zIndex: 50,
-              background: '#111',
-              border: '1px solid #2a2a5e',
-              borderRight: 'none',
-              borderRadius: '6px 0 0 6px',
-              color: '#666',
-              padding: '12px 5px',
-              cursor: 'pointer',
-              fontSize: '11px',
-              lineHeight: 1,
-            }}
+            onClick={togglePanel}
+            aria-label={panelOpen ? 'Hide panel' : 'Show panel'}
+            title={panelOpen ? 'Hide panel' : 'Show panel'}
+            style={{ position: 'absolute', bottom: 8, right: 8, zIndex: 5, ...button(color.muted), background: color.panel }}
           >
             {panelOpen ? '›' : '‹'}
           </button>
-
-          {/* Repo selector bar */}
-          {viewMode === 'gather' && <RepoBar ws={wsClient.getSocket()} repoStatus={repoStatus} onResetAuth={handleResetAuth} />}
-
-          {/* CC Log Panel — main area */}
-          <CCLogPanel />
-
-          {/* Horizontal drag handle between CCLogPanel and TaskBoard */}
+        </div>
+        {panelOpen && (
           <div
-            onMouseDown={handleTaskBoardResizeMouseDown}
-            style={{
-              height: '6px',
-              cursor: 'row-resize',
-              background: 'linear-gradient(90deg, #2a2a5e 0%, #1a1a3e 50%, #2a2a5e 100%)',
-              flexShrink: 0,
-              position: 'relative',
-              zIndex: 10,
-              transition: 'background 0.15s ease',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.background = 'linear-gradient(90deg, #e94560 0%, #e9456080 50%, #e94560 100%)'; }}
-            onMouseLeave={e => {
-              if (!isDraggingTaskBoardRef.current) {
-                e.currentTarget.style.background = 'linear-gradient(90deg, #2a2a5e 0%, #1a1a3e 50%, #2a2a5e 100%)';
-              }
-            }}
-          >
-            {/* Grip dots */}
-            <div style={{
-              position: 'absolute', top: '50%', left: '50%',
-              transform: 'translate(-50%, -50%)',
-              display: 'flex', flexDirection: 'row', gap: '3px', alignItems: 'center',
-            }}>
-              {[0, 1, 2].map(i => (
-                <div key={i} style={{ width: 3, height: 3, borderRadius: '50%', background: '#555' }} />
-              ))}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize panel"
+            onPointerDown={(e) => { e.preventDefault(); dragSplit(); }}
+            style={{ width: 6, cursor: 'col-resize', background: color.border, flexShrink: 0 }}
+          />
+        )}
+        <div data-testid="side-panel" style={{ flex: 1, minWidth: 0, display: panelOpen ? 'flex' : 'none', flexDirection: 'column' }}>
+          <TeamPanel agents={agents} />
+          <TaskBoard tasks={run?.board ?? []} />
+          <RunLog world={shown} runId={run?.runId ?? null} />
+          {run && <RunSummary run={run} />}
+          {workspace && (
+            <div style={{ borderTop: `1px solid ${color.border}` }}>
+              {showTerminal && (
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Resize terminal"
+                  onPointerDown={(e) => { e.preventDefault(); dragTerminal(e.clientY, terminalHeight); }}
+                  style={{ height: 5, cursor: 'row-resize', background: color.border }}
+                />
+              )}
+              <div style={{ display: 'flex' }}>
+                <button onClick={() => setShowTerminal((v) => !v)} style={{ flex: 1, padding: 6, background: 'transparent', color: color.muted, border: 'none', cursor: 'pointer', fontSize: 12 }}>
+                  {showTerminal ? '▾ Terminal' : '▸ Terminal'}
+                </button>
+                {showTerminal && (
+                  <button onClick={() => setTerminalSession((n) => n + 1)} title="Close this shell and open a new one" style={{ ...button(color.muted), margin: 4 }}>
+                    New terminal
+                  </button>
+                )}
+              </div>
+              {showTerminal && <div style={{ height: terminalHeight }}><TerminalPanel key={terminalSession} api={api} cwd={workspace} /></div>}
             </div>
-          </div>
-
-          {/* TaskBoard — bottom, resizable */}
-          <div style={{
-            height: `${taskBoardHeight}px`,
-            overflow: 'auto',
-            flexShrink: 0,
-          }}>
-            <TaskBoard />
-          </div>
+          )}
         </div>
       </div>
-
-      {/* Command input — 1.5x size */}
-      <CommandInput onSubmit={handleCommand} hasRepo={!!repoStatus?.path} />
+      <CommandInput
+        history={history}
+        continuing={continueRunId ? (world.runs[continueRunId]?.prompt ?? null) : null}
+        onNewSession={() => setFreshSession(true)}
+        disabled={!workspace}
+        disabledReason="Pick a workspace first"
+        running={busy}
+        onSubmit={(text: string, mode: RunMode, model: Model, strategy: Strategy | undefined) => {
+          if (!workspace) return;
+          if (busy && liveRun) {
+            void send({ kind: 'send_message', runId: liveRun.runId, text });
+            return;
+          }
+          setView(null);
+          setFreshSession(false);
+          void send({ kind: 'start_run', prompt: text, mode, workspacePath: workspace, model, ...(continueRunId ? { continueRunId } : {}), ...(strategy ? { strategy } : {}) });
+        }}
+      />
+      {showHelp && <HelpOverlay onClose={() => setShowHelp(false)} />}
+      <QuestionDialog request={question} onAnswer={(requestId, answers) => void send({ kind: 'answer_question', requestId, answers })} />
+      <PermissionDialog
+        request={prompt}
+        onAnswer={(requestId, approved) => void send({ kind: 'answer_permission', requestId, decision: approved ? 'allow' : 'deny' })}
+      />
     </div>
   );
 }
