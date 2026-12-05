@@ -9,6 +9,7 @@ import { subscribeScene } from '../../world/sceneFeed.ts';
 import { SpriteGenerator } from '../SpriteGenerator.ts';
 import { stepPlayer } from '../player.ts';
 import { isTyping } from '../../ui/controls.ts';
+import { coverRect, subscribeBackground } from '../../ui/background.ts';
 
 /**
  * The office drawn in isometric 2.5D. It reads the same SceneModel as any other renderer: map
@@ -130,6 +131,10 @@ export class IsoWorldScene extends Phaser.Scene {
   private zoneHere: ZoneName | 'hall' | null = null;
   private banner: Phaser.GameObjects.Text | null = null;
   private tone: Phaser.FX.ColorMatrix | null = null;
+  /** The drawn night grounds, hidden while an uploaded picture is the map's background. */
+  private grounds: Phaser.GameObjects.GameObject[] = [];
+  private backdrop: Phaser.GameObjects.Image | null = null;
+  private backdropCount = 0;
 
   constructor() {
     super({ key: 'IsoWorldScene' });
@@ -140,7 +145,9 @@ export class IsoWorldScene extends Phaser.Scene {
     SpriteGenerator.createAnimations(this);
     this.alive = true;
 
+    const firstGround = this.children.list.length;
     this.buildSurroundings();
+    this.grounds = this.children.list.slice(firstGround);
     this.buildFloor();
     this.buildWalls();
     this.buildFurniture();
@@ -150,6 +157,10 @@ export class IsoWorldScene extends Phaser.Scene {
     this.listenToKeys();
     this.startAmbience();
 
+    const unsubscribeBackground = subscribeBackground((dataUrl) => {
+      if (this.alive) this.setBackdrop(dataUrl);
+    });
+    this.events.once('shutdown', unsubscribeBackground);
     const unsubscribe = subscribeScene((model) => {
       if (this.alive) this.reconcile(model);
     });
@@ -177,6 +188,29 @@ export class IsoWorldScene extends Phaser.Scene {
       agent.ring.setVisible(focused);
       if (focused) agent.ring.setScale(1 + Math.sin(time / 220) * 0.12);
     }
+  }
+
+  /** An uploaded picture behind the office in place of the drawn grounds; null brings the grounds back. */
+  private setBackdrop(dataUrl: string | null): void {
+    this.backdrop?.destroy();
+    this.backdrop = null;
+    for (const object of this.grounds) (object as unknown as Phaser.GameObjects.Components.Visible).setVisible(dataUrl === null);
+    if (!dataUrl) return;
+    const key = `backdrop-${++this.backdropCount}`;
+    this.textures.once(`addtexture-${key}`, () => {
+      if (!this.alive || `backdrop-${this.backdropCount}` !== key) return;
+      this.backdrop = this.add.image(0, 0, key).setDepth(-20);
+      this.fitBackdrop();
+    });
+    this.textures.addBase64(key, dataUrl);
+  }
+
+  /** Makes the backdrop cover everything the camera shows. */
+  private fitBackdrop(): void {
+    if (!this.backdrop) return;
+    const view = this.cameras.main.worldView;
+    const rect = coverRect(this.backdrop.width, this.backdrop.height, view.width, view.height);
+    this.backdrop.setPosition(view.x + rect.x, view.y + rect.y).setDisplaySize(rect.width, rect.height);
   }
 
   // ---- You ---------------------------------------------------------------------------------
@@ -560,6 +594,8 @@ export class IsoWorldScene extends Phaser.Scene {
       cam.setZoom(Math.min((this.scale.width - pad * 2) / WORLD_W, (this.scale.height - pad * 2) / WORLD_H));
       cam.centerOn(WORLD_W / 2, WORLD_H / 2);
       cam.setBackgroundColor(GRASS);
+      // worldView updates on the next frame; fit the backdrop to it then.
+      this.time.delayedCall(0, () => this.fitBackdrop());
     };
     fit();
     this.scale.on('resize', fit);

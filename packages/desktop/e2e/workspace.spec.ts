@@ -1,10 +1,34 @@
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { launch, makeRepo, openFolder, setUp, stubFolderDialog, tempDir } from './helpers.ts';
 
 /** Folders and files: recent folders, a new project folder, and the read-only IDE view. */
 test.describe('workspace', () => {
+  test('a picture can replace the drawn grounds behind the office, and stays after a restart', async () => {
+    // A 2x2 red PNG.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64');
+    const picture = join(tempDir('bg-'), 'office.png');
+    writeFileSync(picture, png);
+    const first = await launch([{ kind: 'finished', summary: 'ok' }]);
+    const errors: string[] = [];
+    first.page.on('pageerror', (e) => errors.push(e.message));
+    await setUp(first.page);
+    await first.page.getByLabel('Background image').setInputFiles(picture);
+    await first.page.getByRole('button', { name: /Map/ }).click();
+    await expect(first.page.getByRole('menuitem', { name: 'Reset background' })).toBeVisible();
+    expect(errors).toEqual([]);
+    await first.app.close();
+
+    const again = await launch([{ kind: 'finished', summary: 'ok' }], first.userData);
+    await again.page.getByRole('button', { name: /Map/ }).click();
+    await again.page.getByRole('menuitem', { name: 'Reset background' }).click();
+    await again.page.getByRole('button', { name: /Map/ }).click();
+    await expect(again.page.getByRole('menuitem', { name: 'Reset background' })).toHaveCount(0);
+    await again.app.close();
+  });
+
   test('a picked folder is offered again after a restart', async () => {
     const repo = makeRepo();
     const first = await launch([{ kind: 'finished', summary: 'ok' }]);

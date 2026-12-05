@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { RunView } from '../world/worldState.ts';
 import { button, color } from '../ui/theme.ts';
 import { MODEL_LABEL } from '../ui/models.ts';
+import { MapMenu } from './MapMenu.tsx';
 import type { RunChoice } from '../ui/replay.ts';
 
 interface Props {
@@ -62,6 +63,7 @@ export function RunBar({ run, workspaceControl, screen, onScreen, onCancel, onRe
             {runs.map((r) => <option key={r.runId} value={r.runId}>{r.startedAt.slice(5, 16).replace('T', ' ')} · {r.status} · {r.label.slice(0, 40)}</option>)}
           </select>
         )}
+        <MapMenu />
         <button onClick={onHelp} aria-label="Help" title="Help (H)" style={button(color.muted)}>?</button>
         <button onClick={onSettings} aria-label="Settings" title="Change model credentials" style={button(color.muted)}>⚙️</button>
       </span>
