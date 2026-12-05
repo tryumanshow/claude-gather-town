@@ -12,6 +12,10 @@ describe('summarizeTool', () => {
     expect(summarizeTool('Glob', { path: '/var/tmp/repo' }, roots)).toBe('Glob: .');
   });
 
+  it('understands Windows separators', () => {
+    expect(summarizeTool('Edit', { file_path: 'C:\\work\\repo\\src\\a.ts' }, ['C:\\work\\repo'])).toBe('Edit: src\\a.ts');
+  });
+
   it('keeps paths outside the workspace, and lookalike siblings, absolute', () => {
     expect(summarizeTool('Read', { file_path: '/etc/hosts' }, ['/work/repo'])).toBe('Read: /etc/hosts');
     expect(summarizeTool('Read', { file_path: '/work/repo-old/a.ts' }, ['/work/repo'])).toBe('Read: /work/repo-old/a.ts');

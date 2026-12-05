@@ -18,7 +18,7 @@ const MAX_DETAIL = 80;
 function relativeTo(path: string, roots: readonly string[]): string {
   for (const root of roots) {
     if (path === root) return '.';
-    if (path.startsWith(`${root}/`)) return path.slice(root.length + 1);
+    if (path.startsWith(root) && (path[root.length] === '/' || path[root.length] === '\\')) return path.slice(root.length + 1);
   }
   return path;
 }
