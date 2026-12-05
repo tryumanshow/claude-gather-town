@@ -10,3 +10,6 @@ bg-seats.json
 *.mp4
 test-results/
 release/
+
+# Personal working notes; kept locally, never committed.
+tasks/
