@@ -4,7 +4,7 @@ import type { PolicyRule } from '../domain/permissionPolicy.js';
 import { evaluatePolicy } from '../domain/permissionPolicy.js';
 import { Inbox } from './inbox.js';
 import { summarizeTool } from '../domain/toolSummary.js';
-import type { AgentRuntime, Clock, EventStore, IdGenerator, ToolGate, Workspaces } from '../ports.js';
+import type { AgentRunParams, AgentRuntime, Clock, EventStore, IdGenerator, ToolGate, Workspaces } from '../ports.js';
 import { RuntimeLimitError } from '../ports.js';
 
 export interface RunServiceDeps {
@@ -42,6 +42,9 @@ interface ActiveRun {
   inbox: Inbox;
 }
 
+/** Closes an open question: the user's answers, or null when it timed out or the run ended. */
+type SettleQuestion = (answers: Record<string, string> | null, answeredBy: 'user' | 'timeout' | 'run_ended') => void;
+
 interface PendingPrompt {
   runId: string;
   resolve: (decision: PermissionDecision, decidedBy: 'user' | 'timeout' | 'run_ended') => void;
@@ -53,6 +56,8 @@ interface PendingPrompt {
  */
 export class RunService {
   private readonly active = new Map<string, ActiveRun>();
+  /** Open questions from leads, by request id. */
+  private readonly questions = new Map<string, { runId: string; settle: SettleQuestion }>();
   private readonly prompts = new Map<string, PendingPrompt>();
   private readonly listeners = new Set<(envelope: EventEnvelope) => void>();
 
@@ -135,6 +140,14 @@ export class RunService {
   }
 
   /** Returns false when no prompt with this id is waiting. */
+  /** Answers an open question from a lead. False when it is no longer open. */
+  answerQuestion(requestId: string, answers: Record<string, string>): boolean {
+    const question = this.questions.get(requestId);
+    if (!question) return false;
+    question.settle(answers, 'user');
+    return true;
+  }
+
   answerPermission(requestId: string, decision: PermissionDecision): boolean {
     const prompt = this.prompts.get(requestId);
     if (!prompt) return false;
@@ -204,7 +217,7 @@ export class RunService {
 
     try {
       const gate = this.makeGate(runId, input.mode, cwd, signal);
-      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, model: input.model, resume, messages: inbox, strategy: input.strategy, gate, signal };
+      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, model: input.model, resume, messages: inbox, strategy: input.strategy, gate, ask: this.makeAsk(runId, signal), signal };
       for await (const event of runtime.run(params)) {
         if (currentFailure()) break;
         if (event.kind === 'finished') {
@@ -239,6 +252,27 @@ export class RunService {
     }
   }
 
+  /** Records the lead's question and waits for the user's answer; null on timeout or when the run ends. */
+  private makeAsk(runId: string, signal: AbortSignal): NonNullable<AgentRunParams['ask']> {
+    return ({ agentId, questions }) => {
+      if (signal.aborted) return Promise.resolve(null);
+      const requestId = this.deps.ids.next();
+      const answered = new Promise<Record<string, string> | null>((resolve) => {
+        const timer = setTimeout(() => settle(null, 'timeout'), this.deps.permissionTimeoutMs);
+        const settle: SettleQuestion = (answers, answeredBy) => {
+          if (!this.questions.delete(requestId)) return;
+          clearTimeout(timer);
+          this.record(runId, { kind: 'question_answered', requestId, answers: answers ?? {}, answeredBy });
+          resolve(answers);
+        };
+        this.questions.set(requestId, { runId, settle });
+      });
+      // Open before announcing it, so an answer given as soon as it is seen is taken.
+      this.record(runId, { kind: 'question_asked', requestId, agentId, questions });
+      return answered;
+    };
+  }
+
   private makeGate(runId: string, mode: RunMode, cwd: string, signal: AbortSignal): ToolGate {
     return async ({ agentId, tool, input }) => {
       const requestId = this.deps.ids.next();
@@ -259,8 +293,10 @@ export class RunService {
       }
 
       if (signal.aborted) return 'deny';
+      // Open before announcing it, so an answer given as soon as it is seen is taken.
+      const decided = this.waitForUser(runId, requestId);
       this.record(runId, { kind: 'permission_requested', requestId, agentId, tool, summary: summarizeTool(tool, input, [cwd]) });
-      return this.waitForUser(runId, requestId);
+      return decided;
     };
   }
 
@@ -281,6 +317,9 @@ export class RunService {
   private closePendingPrompts(runId: string): void {
     for (const prompt of [...this.prompts.values()]) {
       if (prompt.runId === runId) prompt.resolve('deny', 'run_ended');
+    }
+    for (const question of [...this.questions.values()]) {
+      if (question.runId === runId) question.settle(null, 'run_ended');
     }
   }
 }

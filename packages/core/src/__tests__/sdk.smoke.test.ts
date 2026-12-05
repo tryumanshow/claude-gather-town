@@ -141,4 +141,22 @@ describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'subagent_spawned', personaId: 'riley' }));
     expect(events.at(-1)).toMatchObject({ kind: 'run_completed', summary: expect.stringMatching(/osprey/i) });
   });
+
+  it("puts the lead's question to the user and uses the answer", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gather-ask-'));
+    const repo = join(root, 'repo');
+    execFileSync('git', ['init', '-q', repo]);
+    const { service, store } = smokeService(root, { maxTurns: 4, maxUsd: 0.25, timeoutMs: 90_000 });
+    service.onEvent(({ event }) => {
+      if (event.kind === 'question_asked') service.answerQuestion(event.requestId, { [event.questions[0]!.question]: 'Blue' });
+    });
+    const { runId, done } = await service.start({
+      prompt: 'Use the AskUserQuestion tool to ask me whether I prefer Red or Blue, then reply with only my answer.',
+      mode: 'read', workspacePath: repo, model: 'claude-haiku-5-5',
+    });
+    await done;
+    const events = store.read(runId, 0).map((e) => e.event);
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'question_answered', answeredBy: 'user' }));
+    expect(events.at(-1)).toMatchObject({ kind: 'run_completed', summary: expect.stringMatching(/blue/i) });
+  });
 });

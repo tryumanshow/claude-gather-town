@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentRuntime, RuntimeEvent } from '../ports.js';
 import { WORKSPACE, kinds, makeService, nextEvent } from './helpers.js';
 
+const QUESTION = { question: 'Which colour?', header: 'Colour', options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }], multiSelect: false };
 const start = { prompt: 'fix the failing test', mode: 'write' as const, workspacePath: WORKSPACE };
 
 describe('RunService — golden path', () => {
@@ -90,6 +91,69 @@ describe('RunService — golden path', () => {
     expect(received).toEqual(['also update the docs']);
     expect(store.read(runId, 0).map((e) => e.event)).toContainEqual({ kind: 'user_message', text: 'also update the docs' });
     expect(service.message(runId, 'too late')).toBe(false);
+  });
+
+  it("asks the user the lead's question, and hands the answer back", async () => {
+    let answer: Record<string, string> | null | undefined;
+    const runtime: AgentRuntime = {
+      async *run(params): AsyncIterable<RuntimeEvent> {
+        answer = await params.ask!({ agentId: 'lead', questions: [QUESTION] });
+        yield { kind: 'finished', summary: 'ok' };
+      },
+    };
+    const { service, store } = makeService(runtime);
+    const asked = nextEvent(service, 'question_asked');
+    const { runId, done } = await service.start(start);
+    const { event } = await asked;
+    expect(event).toMatchObject({ kind: 'question_asked', agentId: 'lead', questions: [QUESTION] });
+    expect(service.answerQuestion((event as { requestId: string }).requestId, { 'Which colour?': 'Blue' })).toBe(true);
+    await done;
+    expect(answer).toEqual({ 'Which colour?': 'Blue' });
+    expect(store.read(runId, 0).map((e) => e.event)).toContainEqual(expect.objectContaining({ kind: 'question_answered', answers: { 'Which colour?': 'Blue' }, answeredBy: 'user' }));
+  });
+
+  it('takes a permission answer given as soon as the request is announced', async () => {
+    const { service, store } = makeService([
+      { kind: 'request_tool', agentId: 'lead', toolUseId: 't1', tool: 'Bash', input: { command: 'npm test' } },
+      { kind: 'finished', summary: 'done' },
+    ]);
+    service.onEvent(({ event }) => {
+      if (event.kind === 'permission_requested') service.answerPermission(event.requestId, 'allow');
+    });
+    const { runId, done } = await service.start(start);
+    await done;
+    expect(store.read(runId, 0).map((e) => e.event)).toContainEqual(expect.objectContaining({ kind: 'permission_decided', decision: 'allow', decidedBy: 'user' }));
+  });
+
+  it('takes an answer given as soon as the question is announced', async () => {
+    let answer: Record<string, string> | null | undefined;
+    const runtime: AgentRuntime = {
+      async *run(params): AsyncIterable<RuntimeEvent> {
+        answer = await params.ask!({ agentId: 'lead', questions: [QUESTION] });
+        yield { kind: 'finished', summary: 'ok' };
+      },
+    };
+    const { service } = makeService(runtime);
+    service.onEvent(({ event }) => {
+      if (event.kind === 'question_asked') service.answerQuestion(event.requestId, { 'Which colour?': 'Red' });
+    });
+    await (await service.start(start)).done;
+    expect(answer).toEqual({ 'Which colour?': 'Red' });
+  });
+
+  it('gives the lead no answer when the question times out', async () => {
+    let answer: Record<string, string> | null | undefined;
+    const runtime: AgentRuntime = {
+      async *run(params): AsyncIterable<RuntimeEvent> {
+        answer = await params.ask!({ agentId: 'lead', questions: [QUESTION] });
+        yield { kind: 'finished', summary: 'ok' };
+      },
+    };
+    const { service, store } = makeService(runtime, { permissionTimeoutMs: 20 });
+    const { runId, done } = await service.start(start);
+    await done;
+    expect(answer).toBeNull();
+    expect(store.read(runId, 0).map((e) => e.event)).toContainEqual(expect.objectContaining({ kind: 'question_answered', answeredBy: 'timeout' }));
   });
 
   it('pushes every recorded event to listeners in order', async () => {

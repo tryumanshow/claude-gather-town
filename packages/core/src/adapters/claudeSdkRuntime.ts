@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import type { HookCallback, Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { ModelAuth } from '@theater/protocol';
+import type { ModelAuth, Question } from '@theater/protocol';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentRunParams, AgentRuntime, RuntimeEvent } from '../ports.js';
 import { SdkEventMapper } from './sdkEventMapper.js';
@@ -29,7 +29,7 @@ export interface ClaudeSdkRuntimeConfig {
 const DELEGATION_TOOLS: ReadonlySet<string> = new Set(['Task', 'Agent', 'TaskOutput', 'TaskStop']);
 
 export const RUN_TOOLS: readonly string[] = [
-  'Read', 'Glob', 'Grep', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch',
+  'AskUserQuestion', 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch',
   'Task', 'Agent', 'TaskOutput', 'TaskStop', 'TodoWrite', 'ToolSearch',
 ];
 
@@ -80,7 +80,7 @@ async function* userTurns(prompt: string, messages: AsyncIterable<string> | unde
 export class ClaudeSdkRuntime implements AgentRuntime {
   constructor(private readonly config: ClaudeSdkRuntimeConfig) {}
 
-  async *run({ prompt, cwd, maxTurns, maxUsd, model, resume, messages, strategy, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
+  async *run({ prompt, cwd, maxTurns, maxUsd, model, resume, messages, strategy, gate, ask, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
     // Claude Code reports paths under the resolved cwd (on macOS /var is /private/var).
     const mapper = new SdkEventMapper([cwd, realpathSync(cwd)]);
     const controller = new AbortController();
@@ -90,6 +90,16 @@ export class ClaudeSdkRuntime implements AgentRuntime {
     // PreToolUse fires for every tool, including read-only ones that canUseTool never sees.
     const preToolUse: HookCallback = async (input) => {
       if (input.hook_event_name !== 'PreToolUse') return {};
+      // The lead's question goes to the user; their answer fills the tool's input.
+      if (input.tool_name === 'AskUserQuestion') {
+        const toolInput = (input.tool_input ?? {}) as { questions?: Question[] };
+        const answers = ask && toolInput.questions ? await ask({ agentId: mapper.agentForTask(input.agent_id), questions: toolInput.questions }) : null;
+        return {
+          hookSpecificOutput: answers && Object.keys(answers).length > 0
+            ? { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { ...toolInput, answers } }
+            : { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The user did not answer. Carry on with your best judgement.' },
+        };
+      }
       const decision = await gate({
         agentId: mapper.agentForTask(input.agent_id),
         tool: input.tool_name,

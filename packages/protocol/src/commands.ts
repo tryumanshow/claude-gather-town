@@ -21,6 +21,12 @@ export const Command = z.discriminatedUnion('kind', [
     text: z.string().min(1),
   }),
   z.strictObject({
+    kind: z.literal('answer_question'),
+    requestId: z.string().min(1),
+    /** Question text to the answer. */
+    answers: z.record(z.string(), z.string()),
+  }),
+  z.strictObject({
     kind: z.literal('cancel_run'),
     runId: z.string().min(1),
   }),

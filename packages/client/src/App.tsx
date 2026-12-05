@@ -5,6 +5,7 @@ import { RunSummary } from './components/RunSummary.tsx';
 import { TeamPanel } from './components/TeamPanel.tsx';
 import { CommandInput } from './components/CommandInput.tsx';
 import { HelpOverlay } from './components/HelpOverlay.tsx';
+import { QuestionDialog } from './components/QuestionDialog.tsx';
 import { PermissionDialog } from './components/PermissionDialog.tsx';
 import { RunBar } from './components/RunBar.tsx';
 import { RunLog } from './components/RunLog.tsx';
@@ -122,6 +123,7 @@ export default function App() {
     [world, run],
   );
   const prompt = Object.values(world.permissions)[0] ?? null;
+  const question = Object.values(world.questions)[0] ?? null;
 
   const send = useCallback(async (command: Record<string, unknown> & { kind: string }) => {
     const result = await store.command(command);
@@ -225,6 +227,7 @@ export default function App() {
         }}
       />
       {showHelp && <HelpOverlay onClose={() => setShowHelp(false)} />}
+      <QuestionDialog request={question} onAnswer={(requestId, answers) => void send({ kind: 'answer_question', requestId, answers })} />
       <PermissionDialog
         request={prompt}
         onAnswer={(requestId, approved) => void send({ kind: 'answer_permission', requestId, decision: approved ? 'allow' : 'deny' })}

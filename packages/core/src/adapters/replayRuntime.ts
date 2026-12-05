@@ -1,3 +1,4 @@
+import type { Question } from '@theater/protocol';
 import type { AgentRunParams, AgentRuntime, RuntimeEvent } from '../ports.js';
 
 /** One step of a recorded run: an event to emit, or a tool the agent asks to use. */
@@ -5,6 +6,7 @@ export type ReplayStep =
   | RuntimeEvent
   | { kind: 'request_tool'; agentId: string; toolUseId: string; tool: string; input: Record<string, unknown> }
   /** Wait until the run is aborted; models an agent that never finishes on its own. */
+  | { kind: 'ask'; agentId: string; questions: Question[] }
   | { kind: 'hang' };
 
 /**
@@ -14,7 +16,7 @@ export type ReplayStep =
 export class ReplayRuntime implements AgentRuntime {
   constructor(private readonly script: readonly ReplayStep[]) {}
 
-  async *run({ gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
+  async *run({ gate, ask, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
     for (const step of this.script) {
       await new Promise((r) => setImmediate(r));
       if (signal.aborted) return;
@@ -22,6 +24,11 @@ export class ReplayRuntime implements AgentRuntime {
       if (step.kind === 'hang') {
         await new Promise<void>((r) => signal.addEventListener('abort', () => r(), { once: true }));
         return;
+      }
+      if (step.kind === 'ask') {
+        const answers = ask ? await ask({ agentId: step.agentId, questions: step.questions }) : null;
+        yield { kind: 'agent_message', agentId: step.agentId, text: answers ? `You chose: ${Object.values(answers).join('; ')}` : 'No answer; going on.' };
+        continue;
       }
       if (step.kind === 'request_tool') {
         const decision = await gate({ agentId: step.agentId, tool: step.tool, input: step.input });

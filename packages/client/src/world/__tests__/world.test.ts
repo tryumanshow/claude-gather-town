@@ -210,6 +210,22 @@ describe('talking to the lead during a run', () => {
   });
 });
 
+describe('questions from the lead', () => {
+  it('opens a question, sends the lead to your desk to wait, and closes it when answered or when the run ends', () => {
+    const question = { question: 'Which colour?', header: 'Colour', options: [{ label: 'Red', description: '' }, { label: 'Blue', description: '' }], multiSelect: false };
+    const asked: DomainEvent[] = [started(), { kind: 'question_asked', requestId: 'q1', agentId: 'lead', questions: [question] }];
+    const open = project(run('r1', asked));
+    expect(open.questions).toEqual({ q1: { requestId: 'q1', runId: 'r1', agentKey: 'r1/lead', questions: [question] } });
+    expect(sceneModel(open).find((a) => a.key === 'r1/lead')).toMatchObject({ zone: 'message-center', state: 'waiting' });
+    expect(open.log.at(-1)?.text).toBe('Asks: Which colour?');
+
+    const answered = project(run('r1', [...asked, { kind: 'question_answered', requestId: 'q1', answers: { 'Which colour?': 'Blue' }, answeredBy: 'user' }]));
+    expect(answered.questions).toEqual({});
+    expect(answered.log.at(-1)?.text).toBe('You answered: Blue');
+    expect(project(run('r1', [...asked, { kind: 'run_failed', reason: 'cancelled', message: 'x' }])).questions).toEqual({});
+  });
+});
+
 describe('team roster', () => {
   it('has a persona on the map for every teammate the lead can call', () => {
     for (const member of TEAM) expect(PERSONAS.map((p) => p.id)).toContain(member.id);

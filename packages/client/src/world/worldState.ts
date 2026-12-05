@@ -1,4 +1,4 @@
-import type { Budget, DomainEvent, EventEnvelope, Model, RunFailureReason, RunMode } from '@theater/protocol';
+import type { Budget, DomainEvent, EventEnvelope, Model, Question, RunFailureReason, RunMode } from '@theater/protocol';
 import { strategyLabel } from '../ui/strategies.ts';
 
 /**
@@ -79,6 +79,13 @@ function relativeTo(path: string, dir: string): string {
   return path.startsWith(dir) && (sep === '/' || sep === '\\') ? path.slice(dir.length + 1) : path;
 }
 
+export interface QuestionView {
+  requestId: string;
+  runId: string;
+  agentKey: string;
+  questions: Question[];
+}
+
 export interface PermissionView {
   requestId: string;
   runId: string;
@@ -102,6 +109,8 @@ export interface WorldState {
   runOrder: readonly string[];
   agents: Readonly<Record<string, AgentView>>;
   permissions: Readonly<Record<string, PermissionView>>;
+  /** Open questions from leads, by request id. */
+  questions: Readonly<Record<string, QuestionView>>;
   log: readonly LogEntry[];
   lastSeq: Readonly<Record<string, number>>;
 }
@@ -109,7 +118,7 @@ export interface WorldState {
 export const LOG_LIMIT = 500;
 export const LEAD = 'lead';
 
-export const EMPTY_WORLD: WorldState = { runs: {}, runOrder: [], agents: {}, permissions: {}, log: [], lastSeq: {} };
+export const EMPTY_WORLD: WorldState = { runs: {}, runOrder: [], agents: {}, permissions: {}, questions: {}, log: [], lastSeq: {} };
 
 const RESEARCH_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'NotebookRead']);
 const CODING_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -129,6 +138,13 @@ function runNotes(event: DomainEvent & { kind: 'run_started' }): string {
   return notes.length > 0 ? ` (${notes.join(', ')})` : '';
 }
 
+function answerText(event: DomainEvent & { kind: 'question_answered' }): string {
+  const answers = Object.values(event.answers);
+  if (event.answeredBy !== 'user') return `Question closed unanswered (${event.answeredBy})`;
+  if (answers.length === 0) return 'You skipped the question';
+  return `You answered: ${answers.join('; ')}`;
+}
+
 function logText(event: DomainEvent): string {
   switch (event.kind) {
     case 'run_started': return `${event.mode === 'write' ? 'Write' : 'Read-only'} run${runNotes(event)}: ${event.prompt}`;
@@ -142,6 +158,8 @@ function logText(event: DomainEvent): string {
     case 'usage_updated': return `${event.turns} turns, $${event.costUsd.toFixed(4)}`;
     case 'session_opened': return 'Conversation saved; the next prompt can continue it.';
     case 'user_message': return event.text;
+    case 'question_asked': return `Asks: ${event.questions.map((q) => q.question).join(' / ')}`;
+    case 'question_answered': return answerText(event);
     case 'workspace_resolved': return `${event.action} → ${event.outcome}. ${event.detail}`.trim();
     case 'run_completed': return event.summary;
     case 'run_failed': return `${event.reason}: ${event.message}`;
@@ -187,7 +205,8 @@ function endRun(state: WorldState, runId: string, status: AgentStatus, seq: numb
     if (agent.runId === runId && agent.status === 'active') agents[agent.key] = { ...agent, status, activity: 'idle', endedSeq: seq };
   }
   const permissions = Object.fromEntries(Object.entries(state.permissions).filter(([, p]) => p.runId !== runId));
-  return { ...state, agents, permissions };
+  const questions = Object.fromEntries(Object.entries(state.questions).filter(([, q]) => q.runId !== runId));
+  return { ...state, agents, permissions, questions };
 }
 
 function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): WorldState {
@@ -235,6 +254,18 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
     }
     case 'subagent_completed':
       return setAgent(state, key!, { status: event.status === 'completed' ? 'done' : event.status, activity: 'idle', endedSeq: seq });
+    case 'question_asked':
+      return setAgent(
+        { ...state, questions: { ...state.questions, [event.requestId]: { requestId: event.requestId, runId, agentKey: key!, questions: event.questions } } },
+        key!,
+        { activity: 'waiting' },
+      );
+    case 'question_answered': {
+      const open = state.questions[event.requestId];
+      if (!open) return state;
+      const { [event.requestId]: _closed, ...rest } = state.questions;
+      return setAgent({ ...state, questions: rest }, open.agentKey, { activity: 'thinking' });
+    }
     case 'permission_requested':
       return setAgent(
         { ...state, permissions: { ...state.permissions, [event.requestId]: { requestId: event.requestId, runId, agentKey: key!, tool: event.tool, summary: event.summary } } },

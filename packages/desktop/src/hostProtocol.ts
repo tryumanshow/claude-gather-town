@@ -1,4 +1,4 @@
-import { DomainEvent, ModelAuth, PermissionDecision, Strategy } from '@theater/protocol';
+import { DomainEvent, ModelAuth, PermissionDecision, Question, Strategy } from '@theater/protocol';
 import type { RuntimeEvent } from '@theater/core';
 import { z } from 'zod';
 
@@ -44,11 +44,13 @@ export const MainToHost = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('gate_reply'), id: z.number().int(), decision: PermissionDecision }),
   z.strictObject({ type: z.literal('message'), text: z.string().min(1) }),
+  z.strictObject({ type: z.literal('ask_reply'), id: z.number().int(), answers: z.record(z.string(), z.string()).nullable() }),
   z.strictObject({ type: z.literal('abort') }),
 ]);
 export type MainToHost = z.infer<typeof MainToHost>;
 
 export const HostToMain = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('ask'), id: z.number().int(), request: z.strictObject({ agentId: z.string(), questions: z.array(Question).min(1) }) }),
   z.strictObject({ type: z.literal('event'), event: RuntimeEventSchema }),
   z.strictObject({
     type: z.literal('gate'),

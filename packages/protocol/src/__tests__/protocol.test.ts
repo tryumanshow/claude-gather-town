@@ -74,6 +74,10 @@ describe('parseCommandEnvelope', () => {
     expect(parseCommandEnvelope(run({ kind: 'subagents', count: 50 })).ok).toBe(false);
   });
 
+  it('accepts an answer to a question', () => {
+    expect(parseCommandEnvelope({ commandId: id, command: { kind: 'answer_question', requestId: 'q1', answers: { 'Which colour?': 'Blue' } } }).ok).toBe(true);
+  });
+
   it('rejects a command without a uuid commandId', () => {
     expect(parseCommandEnvelope({ commandId: 'abc', command: { kind: 'cancel_run', runId: 'r' } }).ok).toBe(false);
   });

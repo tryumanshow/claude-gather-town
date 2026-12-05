@@ -53,6 +53,10 @@ export class CommandHandler {
         return this.runs.cancel(command.runId)
           ? { ok: true, runId: command.runId }
           : { ok: false, error: `Run ${command.runId} is not active.` };
+      case 'answer_question':
+        return this.runs.answerQuestion(command.requestId, command.answers)
+          ? { ok: true }
+          : { ok: false, error: `No open question ${command.requestId}.` };
       case 'answer_permission':
         return this.runs.answerPermission(command.requestId, command.decision)
           ? { ok: true }

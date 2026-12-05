@@ -5,7 +5,7 @@
 import { dirname, join, sep } from 'node:path';
 import type { AgentRuntime, ReplayStep } from '@theater/core';
 import { ClaudeSdkRuntime, Inbox, ReplayRuntime, RuntimeLimitError } from '@theater/core';
-import type { PermissionDecision } from '@theater/protocol';
+import type { PermissionDecision, Question } from '@theater/protocol';
 import type { HostToMain } from './hostProtocol.js';
 import { MainToHost } from './hostProtocol.js';
 
@@ -22,6 +22,7 @@ function claudeCliPath(): string {
 const port = process.parentPort;
 const controller = new AbortController();
 const gateReplies = new Map<number, (d: PermissionDecision) => void>();
+const askReplies = new Map<number, (answers: Record<string, string> | null) => void>();
 let nextGateId = 0;
 let started = false;
 /** Messages from the user during the run, handed to the runtime in order. */
@@ -49,8 +50,15 @@ async function runOnce(message: MainToHost & { type: 'start' }): Promise<void> {
       send({ type: 'gate', id, request });
     });
 
+  const ask = (request: { agentId: string; questions: Question[] }): Promise<Record<string, string> | null> =>
+    new Promise((resolve) => {
+      const id = nextGateId++;
+      askReplies.set(id, resolve);
+      send({ type: 'ask', id, request });
+    });
+
   try {
-    for await (const event of runtime.run({ ...params, messages: inbox, gate, signal: controller.signal })) {
+    for await (const event of runtime.run({ ...params, messages: inbox, gate, ask, signal: controller.signal })) {
       send({ type: 'event', event });
     }
     send({ type: 'done' });
@@ -79,11 +87,17 @@ port.on('message', ({ data }) => {
     case 'message':
       inbox.push(message.text);
       return;
+    case 'ask_reply':
+      askReplies.get(message.id)?.(message.answers);
+      askReplies.delete(message.id);
+      return;
     case 'abort':
       inbox.close();
       controller.abort();
       for (const resolve of gateReplies.values()) resolve('deny');
       gateReplies.clear();
+      for (const resolve of askReplies.values()) resolve(null);
+      askReplies.clear();
       return;
   }
 });

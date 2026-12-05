@@ -26,6 +26,15 @@ export type RunMode = z.infer<typeof RunMode>;
 export const Model = z.enum(['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
 export type Model = z.infer<typeof Model>;
 
+/** A question the lead asks the user (Claude Code's AskUserQuestion), with options to pick from. */
+export const Question = z.object({
+  question: z.string(),
+  header: z.string(),
+  options: z.array(z.object({ label: z.string(), description: z.string() })),
+  multiSelect: z.boolean(),
+});
+export type Question = z.infer<typeof Question>;
+
 export const RunFailureReason = z.enum(['error', 'budget', 'timeout', 'cancelled']);
 export type RunFailureReason = z.infer<typeof RunFailureReason>;
 
@@ -93,6 +102,19 @@ export const DomainEvent = z.discriminatedUnion('kind', [
     kind: z.literal('subagent_completed'),
     agentId: AgentId,
     status: z.enum(['completed', 'failed', 'stopped']),
+  }),
+  z.strictObject({
+    kind: z.literal('question_asked'),
+    requestId: z.string(),
+    agentId: AgentId,
+    questions: z.array(Question).min(1),
+  }),
+  z.strictObject({
+    kind: z.literal('question_answered'),
+    requestId: z.string(),
+    /** Question text to the chosen answer (several options joined by ", "); empty when unanswered. */
+    answers: z.record(z.string(), z.string()),
+    answeredBy: z.enum(['user', 'timeout', 'run_ended']),
   }),
   z.strictObject({
     kind: z.literal('permission_requested'),

@@ -16,6 +16,27 @@ async function ready(): Promise<Awaited<ReturnType<typeof launch>>> {
 }
 
 test.describe('controls', () => {
+  test("the lead's question opens a dialog, and the answer goes back to it", async () => {
+    const question = { question: 'Which database?', header: 'Storage', options: [{ label: 'SQLite', description: 'one file' }, { label: 'Postgres', description: 'a server' }], multiSelect: false };
+    const { app, page } = await launch([{ kind: 'ask', agentId: 'lead', questions: [question] }, { kind: 'finished', summary: 'Done.' }]);
+    await setUp(page);
+    await stubFolderDialog(app, makeRepo());
+    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    await page.getByLabel('Prompt').fill('set up storage');
+    await page.getByLabel('Prompt').press('Enter');
+
+    const dialog = page.getByRole('dialog', { name: 'Question from the lead' });
+    await expect(dialog).toContainText('Which database?');
+    await expect(dialog.getByRole('button', { name: 'Answer' })).toBeDisabled();
+    await dialog.getByRole('button', { name: /Postgres/ }).click();
+    await dialog.getByRole('button', { name: 'Answer' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId('run-log')).toContainText('You answered: Postgres');
+    await expect(page.getByTestId('run-log')).toContainText('You chose: Postgres');
+    await expect(page.getByTestId('run-status')).toHaveText('completed');
+    await app.close();
+  });
+
   test('work splits: slash commands, the work picker and quick actions reach the run', async () => {
     const { page } = await ready();
     const prompt = page.getByLabel('Prompt');

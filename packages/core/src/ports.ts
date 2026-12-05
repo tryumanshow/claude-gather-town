@@ -1,4 +1,4 @@
-import type { DomainEvent, EventEnvelope, PermissionDecision, RunMode, Strategy } from '@theater/protocol';
+import type { DomainEvent, EventEnvelope, PermissionDecision, Question, RunMode, Strategy } from '@theater/protocol';
 
 /** What an agent runtime reports while it works. Run lifecycle events belong to the core, not the runtime. */
 export type RuntimeEvent =
@@ -27,6 +27,8 @@ export interface AgentRunParams {
   messages?: AsyncIterable<string>;
   /** How the lead splits the work; its own call when absent. */
   strategy?: Strategy;
+  /** Asks the user the lead's questions; the answers by question text, or null when unanswered. */
+  ask?: (request: { agentId: string; questions: Question[] }) => Promise<Record<string, string> | null>;
   gate: ToolGate;
   signal: AbortSignal;
 }

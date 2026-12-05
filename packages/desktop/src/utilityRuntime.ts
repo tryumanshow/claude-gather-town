@@ -19,7 +19,7 @@ export class UtilityProcessRuntime implements AgentRuntime {
     private readonly resolveSpec: () => RuntimeSpec,
   ) {}
 
-  async *run({ prompt, cwd, maxTurns, maxUsd, model, resume, messages, strategy, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
+  async *run({ prompt, cwd, maxTurns, maxUsd, model, resume, messages, strategy, gate, ask, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
     const spec = this.resolveSpec();
     const child = utilityProcess.fork(this.hostScript, [], { serviceName: 'Gather Agent Host', stdio: 'inherit' });
     const post = (m: MainToHost): void => child.postMessage(m);
@@ -41,6 +41,9 @@ export class UtilityProcessRuntime implements AgentRuntime {
           return push({ event: message.event as RuntimeEvent });
         case 'gate':
           void gate(message.request).then((decision) => post({ type: 'gate_reply', id: message.id, decision }));
+          return;
+        case 'ask':
+          void (ask ? ask(message.request) : Promise.resolve(null)).then((answers) => post({ type: 'ask_reply', id: message.id, answers }));
           return;
         case 'failed':
           return push({ error: message.limit ? new RuntimeLimitError(message.message) : new Error(message.message) });

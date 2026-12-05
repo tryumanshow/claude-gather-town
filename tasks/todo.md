@@ -238,7 +238,8 @@
   - 같이 고친 버그: 백그라운드 서브에이전트(Haiku 가 자주 씀)를 쓰면 Lead 의 첫 결과에서 run 이 끝나버리고 캐릭터도 먼저 사라짐. 서브에이전트 task 알림이 올 때까지 run 과 캐릭터를 유지
 - [x] 작업 방식: Single / Subagent(N) / Team 선택과 /single /subagent /team 명령, 빠른 실행 칩. 실제 SDK 설정(서브에이전트 허용, agents 정의, 지시문)으로 구현
 - [x] 페르소나를 실제 서브에이전트 정의(agents)로 등록해 subagent_type 으로 페르소나가 맞춰지게 (실제 API 로 Riley 호출 확인)
-- [ ] Lead 질문 창: AskUserQuestion 을 다시 열고 앱에서 답함
+- [x] Lead 질문 창: AskUserQuestion 을 다시 열고 앱에서 답함 (실제 API 로 확인)
+  - 같이 고친 버그: 권한 요청과 질문이 기록(알림)된 뒤에야 열려서, 알림을 보자마자 답하면 답이 버려지고 시간 초과로 처리됨
 - [ ] 작업 보드 (할 일 / 진행 / 완료): 에이전트의 실제 TodoWrite 와 run 상태로
 - [ ] 지난 run 보기, 그리고 지난 run 을 속도 조절(0.5~3배)해서 다시 재생 (원래의 속도 버튼 자리)
 
