@@ -1,0 +1,415 @@
+import Phaser from 'phaser';
+import { MAP_HEIGHT, MAP_WIDTH, TILE_SIZE, ZONES } from '../mapConfig.ts';
+import type { ZoneName } from '../mapConfig.ts';
+import type { SceneAgent, SceneState } from '../../world/sceneModel.ts';
+import { PERSONAS } from '../../world/personas.ts';
+import { subscribeScene } from '../../world/sceneFeed.ts';
+import { SpriteGenerator } from '../SpriteGenerator.ts';
+
+/**
+ * The office drawn in isometric 2.5D. It reads the same SceneModel as any other renderer: map
+ * positions in tile space come in, and this scene only decides how they look. Every prop is drawn
+ * in code (no image assets), so the look is the app's own.
+ */
+
+const TW = 48; // tile width on screen
+const TH = 24; // tile height on screen
+const HW = TW / 2;
+const HH = TH / 2;
+const ORIGIN_X = MAP_HEIGHT * HW;
+const ORIGIN_Y = 60; // room for the back walls
+const WORLD_W = (MAP_WIDTH + MAP_HEIGHT) * HW;
+const WORLD_H = ORIGIN_Y + (MAP_WIDTH + MAP_HEIGHT) * HH;
+/** Text is drawn this much larger than the tiles, so it stays readable once the whole map is fitted. */
+const TEXT = 1.6;
+const px = (size: number): string => `${Math.round(size * TEXT)}px`;
+
+/** Screen position of a point in tile space (tile corners are integers). */
+export function isoPoint(tx: number, ty: number): { x: number; y: number } {
+  return { x: ORIGIN_X + (tx - ty) * HW, y: ORIGIN_Y + (tx + ty) * HH };
+}
+
+const FLOOR: Record<ZoneName | 'hall', [number, number]> = {
+  hall: [0xe9e2d3, 0xe1d9c8],
+  planning: [0xc9b6e4, 0xc0abdd],
+  'code-workshop': [0xb5cdea, 0xaac4e4],
+  'review-room': [0xecc9a2, 0xe5be94],
+  spawn: [0xd9ecd9, 0xcfe5cf],
+  'task-board': [0xf3e2b5, 0xeed9a2],
+  'message-center': [0xf1c4d6, 0xebb6cb],
+  'research-lab': [0xb9e2d8, 0xaddbd0],
+  'tool-forge': [0xf0c0b8, 0xeab2a9],
+};
+
+const STATE_ICON: Record<SceneState, string> = {
+  thinking: '💭', acting: '⚡', communicating: '💬', waiting: '✋', completed: '✅', failed: '❌', idle: '',
+};
+
+interface Shade { top: number; left: number; right: number }
+
+/** Face colours of a box: a lit top, the base colour on the left, a darker right. */
+function shade(base: number, light = 1.12, dark = 0.72): Shade {
+  const c = Phaser.Display.Color.IntegerToColor(base);
+  const scale = (f: number): number => Phaser.Display.Color.GetColor(Math.min(255, c.red * f), Math.min(255, c.green * f), Math.min(255, c.blue * f));
+  return { top: scale(light), left: base, right: scale(dark) };
+}
+
+interface IsoAgent {
+  container: Phaser.GameObjects.Container;
+  sprite: Phaser.GameObjects.Sprite;
+  icon: Phaser.GameObjects.Text;
+  ring: Phaser.GameObjects.Ellipse;
+  type: string;
+  bubble: Phaser.GameObjects.Container | null;
+  walk: Phaser.Tweens.Tween | null;
+}
+
+export class IsoWorldScene extends Phaser.Scene {
+  private agents = new Map<string, IsoAgent>();
+  private shown = new Map<string, SceneAgent>();
+  private focusKey: string | null = null;
+  private alive = false;
+
+  constructor() {
+    super({ key: 'IsoWorldScene' });
+  }
+
+  create(): void {
+    SpriteGenerator.generateAllSprites(this);
+    SpriteGenerator.createAnimations(this);
+    this.alive = true;
+
+    this.buildFloor();
+    this.buildWalls();
+    this.buildFurniture();
+    this.buildLabels();
+    this.setupCamera();
+
+    const unsubscribe = subscribeScene((model) => {
+      if (this.alive) this.reconcile(model);
+    });
+    this.events.once('shutdown', () => {
+      this.alive = false;
+      unsubscribe();
+    });
+  }
+
+  update(time: number): void {
+    for (const [key, agent] of this.agents) {
+      const focused = key === this.focusKey;
+      agent.ring.setVisible(focused);
+      if (focused) agent.ring.setScale(1 + Math.sin(time / 220) * 0.12);
+    }
+  }
+
+  // ---- World -------------------------------------------------------------------------------
+
+  private zoneAt(tx: number, ty: number): ZoneName | 'hall' {
+    let found: ZoneName | 'hall' = 'hall';
+    for (const zone of ZONES) {
+      if (tx >= zone.x && tx < zone.x + zone.width && ty >= zone.y && ty < zone.y + zone.height) found = zone.name;
+    }
+    return found;
+  }
+
+  private floorTexture(zone: ZoneName | 'hall', alt: boolean): string {
+    const key = `iso_floor_${zone}_${alt ? 1 : 0}`;
+    if (this.textures.exists(key)) return key;
+    const color = FLOOR[zone][alt ? 1 : 0];
+    const g = this.add.graphics();
+    g.fillStyle(color, 1);
+    g.fillPoints([{ x: HW, y: 0 }, { x: TW, y: HH }, { x: HW, y: TH }, { x: 0, y: HH }], true);
+    g.lineStyle(1, 0x000000, 0.06);
+    g.strokePoints([{ x: HW, y: 0 }, { x: TW, y: HH }, { x: HW, y: TH }, { x: 0, y: HH }], true);
+    g.generateTexture(key, TW, TH);
+    g.destroy();
+    return key;
+  }
+
+  private buildFloor(): void {
+    for (let ty = 0; ty < MAP_HEIGHT; ty++) {
+      for (let tx = 0; tx < MAP_WIDTH; tx++) {
+        const { x, y } = isoPoint(tx, ty);
+        this.add.image(x, y, this.floorTexture(this.zoneAt(tx, ty), (tx + ty) % 2 === 1)).setOrigin(0.5, 0).setDepth(0);
+      }
+    }
+  }
+
+  /**
+   * An isometric box texture: footprint `w` x `d` tiles, `h` pixels tall. Returns the key and the
+   * origin that puts the footprint's north corner on the placement point.
+   */
+  private boxTexture(key: string, w: number, d: number, h: number, colors: Shade, decorate?: (g: Phaser.GameObjects.Graphics, ox: number, oy: number) => void): { key: string; origin: [number, number] } {
+    const ox = d * HW;
+    const oy = h;
+    const width = Math.ceil((w + d) * HW);
+    const height = Math.ceil((w + d) * HH + h);
+    if (!this.textures.exists(key)) {
+      const n = { x: ox, y: 0 };
+      const e = { x: ox + w * HW, y: w * HH };
+      const s = { x: ox + (w - d) * HW, y: (w + d) * HH };
+      const wv = { x: 0, y: d * HH };
+      const down = (p: { x: number; y: number }): { x: number; y: number } => ({ x: p.x, y: p.y + h });
+      const g = this.add.graphics();
+      g.fillStyle(colors.left, 1);
+      g.fillPoints([wv, s, down(s), down(wv)], true);
+      g.fillStyle(colors.right, 1);
+      g.fillPoints([s, e, down(e), down(s)], true);
+      g.fillStyle(colors.top, 1);
+      g.fillPoints([n, e, s, wv], true);
+      g.lineStyle(1, 0x000000, 0.18);
+      g.strokePoints([n, e, down(e), down(s), down(wv), wv], true);
+      g.lineBetween(s.x, s.y, s.x, s.y + h);
+      decorate?.(g, ox, oy);
+      g.generateTexture(key, width, height);
+      g.destroy();
+    }
+    return { key, origin: [ox / width, oy / height] };
+  }
+
+  /** Places a box with its footprint's north corner at tile point (tx, ty), lifted by `lift` pixels. */
+  private placeBox(tx: number, ty: number, w: number, d: number, box: { key: string; origin: [number, number] }, lift = 0): Phaser.GameObjects.Image {
+    const { x, y } = isoPoint(tx, ty);
+    const front = isoPoint(tx + w, ty + d).y;
+    return this.add.image(x, y - lift, box.key).setOrigin(...box.origin).setDepth(front + lift * 0.01);
+  }
+
+  private buildWalls(): void {
+    const wall = shade(0xd8d2c6, 1.08, 0.8);
+    const back = this.boxTexture('iso_wall_x', 1, 0.2, 46, wall);
+    const side = this.boxTexture('iso_wall_y', 0.2, 1, 46, wall);
+    for (let tx = 0; tx < MAP_WIDTH; tx++) this.placeBox(tx, -0.2, 1, 0.2, back).setDepth(1);
+    for (let ty = 0; ty < MAP_HEIGHT; ty++) this.placeBox(-0.2, ty, 0.2, 1, side).setDepth(1);
+    // A window strip on the back wall.
+    for (let tx = 2; tx < MAP_WIDTH - 2; tx += 4) {
+      const { x, y } = isoPoint(tx + 0.5, 0);
+      const pane = this.add.graphics().setDepth(2);
+      pane.fillStyle(0x9ad1f5, 0.9);
+      pane.fillPoints([{ x, y: y - 34 }, { x: x + HW * 1.6, y: y - 34 + HH * 1.6 }, { x: x + HW * 1.6, y: y - 14 + HH * 1.6 }, { x, y: y - 14 }], true);
+    }
+  }
+
+  private buildFurniture(): void {
+    const wood = shade(0xb98a5a);
+    const desk = this.boxTexture('iso_desk', 1.6, 0.8, 14, wood);
+    const monitor = this.boxTexture('iso_monitor', 0.5, 0.12, 14, { top: 0x2b2f3a, left: 0x5fa8e8, right: 0x1f232b });
+    for (const { seat: { x: sx, y: sy } } of PERSONAS) {
+      this.placeBox(sx - 0.3, sy - 1.1, 1.6, 0.8, desk);
+      this.placeBox(sx + 0.2, sy - 1.0, 0.5, 0.12, monitor, 14);
+    }
+
+    // Planning: a long meeting table with a whiteboard behind it.
+    const table = this.boxTexture('iso_table', 7, 2, 12, shade(0x7a4e2d));
+    this.placeBox(20, 2.5, 7, 2, table);
+    const board = this.boxTexture('iso_board', 4, 0.15, 34, { top: 0xf5f5f0, left: 0xf2f2ec, right: 0xb9b9b0 }, (g, ox, oy) => {
+      const colors = [0xf6d365, 0x8fd3f4, 0xf5a3a3, 0xa8e6a1];
+      for (let i = 0; i < 6; i++) {
+        g.fillStyle(colors[i % colors.length]!, 1);
+        g.fillRect(ox + 4 + i * 13, oy - 26 + i * 6.5, 8, 8);
+      }
+    });
+    this.placeBox(30, 1, 4, 0.15, board);
+
+    // Review room: sofas around a low table.
+    const sofa = this.boxTexture('iso_sofa', 3, 1, 12, shade(0xe07b39));
+    this.placeBox(23, 10, 3, 1, sofa);
+    this.placeBox(29, 10, 3, 1, sofa);
+    this.placeBox(26.2, 11.3, 2, 1, this.boxTexture('iso_lowtable', 2, 1, 7, shade(0x8d6748)));
+
+    // Research lab: bookshelves along its back edge.
+    const shelf = this.boxTexture('iso_shelf', 1.6, 0.45, 44, shade(0x8a5a33), (g) => {
+      const books = [0xe74c3c, 0x3498db, 0xf1c40f, 0x2ecc71, 0x9b59b6];
+      for (let row = 0; row < 3; row++) {
+        for (let i = 0; i < 5; i++) {
+          g.fillStyle(books[(i + row) % books.length]!, 1);
+          const bx = 3 + i * 3.4;
+          g.fillRect(bx, 0.45 * HH + 6 + row * 13 + bx * 0.5, 2.4, 9);
+        }
+      }
+    });
+    for (let tx = 22; tx < 37; tx += 2.5) this.placeBox(tx, 24.2, 1.6, 0.45, shelf);
+
+    // Tool forge: server racks with status lights.
+    const rack = this.boxTexture('iso_rack', 0.8, 0.8, 46, shade(0x3a3f4b), (g) => {
+      for (let i = 0; i < 6; i++) {
+        g.fillStyle(i % 3 === 0 ? 0xff6b6b : 0x5dff9a, 1);
+        g.fillRect(6, 0.8 * HH + 8 + i * 6, 3, 2);
+      }
+    });
+    for (let tx = 27; tx < 34; tx += 1.6) this.placeBox(tx, 21.05, 0.8, 0.8, rack);
+
+    // Message center: a mail kiosk.
+    this.placeBox(18.5, 21.2, 1.2, 0.8, this.boxTexture('iso_kiosk', 1.2, 0.8, 26, shade(0xd94f86)));
+
+    // Task board in the lobby.
+    this.placeBox(14, 18.1, 4, 0.15, board);
+
+    // Plants.
+    const pot = this.boxTexture('iso_pot', 0.4, 0.4, 9, shade(0xb5653a));
+    const plantSpots: Array<[number, number]> = [[1.3, 1.3], [37.3, 1.3], [1.3, 17.3], [37.3, 17.3], [19.3, 8.3], [1.3, 24.3], [37.3, 27.3], [10.3, 22.3]];
+    for (const [px, py] of plantSpots) {
+      const potImage = this.placeBox(px, py, 0.4, 0.4, pot);
+      const { x, y } = isoPoint(px + 0.2, py + 0.2);
+      this.add.circle(x, y - 22, 11, 0x3e9b4f).setDepth(potImage.depth + 0.1);
+      this.add.circle(x - 6, y - 16, 8, 0x4cb35e).setDepth(potImage.depth + 0.2);
+      this.add.circle(x + 6, y - 15, 8, 0x45a856).setDepth(potImage.depth + 0.2);
+    }
+  }
+
+  private buildLabels(): void {
+    for (const zone of ZONES) {
+      if (zone.name === 'task-board' || zone.name === 'message-center' || zone.name === 'tool-forge') {
+        const { x, y } = isoPoint(zone.x + zone.width / 2, zone.y + zone.height - 0.5);
+        this.zoneLabel(x, y, zone.label, zone.color, 11);
+        continue;
+      }
+      const { x, y } = isoPoint(zone.x + 1.5, zone.y + zone.height / 2 + 0.5);
+      this.zoneLabel(x, y, zone.label, zone.color, 14);
+    }
+  }
+
+  private zoneLabel(x: number, y: number, text: string, color: string, size: number): void {
+    this.add.text(x, y, text, {
+      fontFamily: '-apple-system, "Segoe UI", sans-serif', fontSize: px(size), fontStyle: 'bold',
+      color: '#ffffff', backgroundColor: color, padding: { x: 6, y: 3 }, resolution: 2,
+    }).setOrigin(0.5).setAlpha(0.92).setDepth(90000);
+  }
+
+  private setupCamera(): void {
+    const fit = (): void => {
+      const cam = this.cameras.main;
+      const pad = 16;
+      cam.setZoom(Math.min((this.scale.width - pad * 2) / WORLD_W, (this.scale.height - pad * 2) / WORLD_H));
+      cam.centerOn(WORLD_W / 2, WORLD_H / 2);
+      cam.setBackgroundColor(0x141826);
+    };
+    fit();
+    this.scale.on('resize', fit);
+    this.events.once('shutdown', () => this.scale.off('resize', fit));
+  }
+
+  // ---- Agents ------------------------------------------------------------------------------
+
+  /** Screen position of a SceneModel point (2D map pixels). */
+  private toScreen(agent: { x: number; y: number }): { x: number; y: number } {
+    return isoPoint(agent.x / TILE_SIZE, agent.y / TILE_SIZE);
+  }
+
+  private reconcile(model: readonly SceneAgent[]): void {
+    const next = new Map(model.map((a) => [a.key, a]));
+    for (const key of this.shown.keys()) {
+      if (!next.has(key)) {
+        this.despawn(key);
+        this.shown.delete(key);
+      }
+    }
+    for (const agent of model) {
+      const before = this.shown.get(agent.key);
+      if (!before) this.spawn(agent);
+      else if (before.x !== agent.x || before.y !== agent.y) this.walk(agent);
+      if (before?.state !== agent.state) this.setState(agent.key, agent.state);
+      if (agent.toolCue && before?.toolCue?.seq !== agent.toolCue.seq) this.toolCue(agent.key, agent.toolCue.tool);
+      if (agent.chatCue && before?.chatCue?.seq !== agent.chatCue.seq) this.say(agent.key, agent.chatCue.text);
+      this.shown.set(agent.key, agent);
+    }
+    this.focusKey = model.find((a) => a.focused)?.key ?? null;
+  }
+
+  private spawn(agent: SceneAgent): void {
+    const type = this.textures.exists(`char_${agent.spriteType}`) ? agent.spriteType : 'single';
+    const { x, y } = this.toScreen(agent);
+    const color = Phaser.Display.Color.HexStringToColor(agent.color).color;
+
+    const ring = this.add.ellipse(0, 0, 40, 18).setStrokeStyle(3, 0xffd54f, 1).setVisible(false);
+    const shadow = this.add.ellipse(0, 0, 30, 12, 0x000000, 0.22);
+    const sprite = this.add.sprite(0, 0, `char_${type}`, 1).setOrigin(0.5, 1).setScale(SpriteGenerator.SCALE);
+    sprite.play(`${type}_idle`);
+    const name = this.add.text(0, 8, agent.label, {
+      fontFamily: '-apple-system, "Segoe UI", sans-serif', fontSize: px(12), fontStyle: 'bold', color: '#ffffff',
+      backgroundColor: '#1d2233', padding: { x: 5, y: 2 }, align: 'center', resolution: 2,
+    }).setOrigin(0.5, 0);
+    const tag = this.add.rectangle(0, 6, 26, 3, color).setOrigin(0.5, 0);
+    const icon = this.add.text(18, -56, '', { fontSize: px(16), resolution: 2 }).setOrigin(0.5);
+
+    const container = this.add.container(x, y, [ring, shadow, sprite, tag, name, icon]).setDepth(y + 5);
+    container.setScale(0);
+    this.tweens.add({ targets: container, scale: 1, duration: 350, ease: 'Back.easeOut' });
+    this.agents.set(agent.key, { container, sprite, icon, ring, type, bubble: null, walk: null });
+  }
+
+  private walk(agent: SceneAgent): void {
+    const view = this.agents.get(agent.key);
+    if (!view) return;
+    const target = this.toScreen(agent);
+    const dx = target.x - view.container.x;
+    const dy = target.y - view.container.y;
+    const dir = Math.abs(dx) > Math.abs(dy) * 1.2 ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+    view.walk?.stop();
+    view.sprite.play(`${view.type}_walk_${dir}`, true);
+    view.walk = this.tweens.add({
+      targets: view.container,
+      x: target.x,
+      y: target.y,
+      duration: Phaser.Math.Clamp(Math.hypot(dx, dy) * 6, 300, 2600),
+      ease: 'Sine.easeInOut',
+      onUpdate: () => view.container.setDepth(view.container.y + 5),
+      onComplete: () => {
+        view.sprite.play(`${view.type}_idle`);
+        view.walk = null;
+      },
+    });
+  }
+
+  private setState(key: string, state: SceneState): void {
+    const view = this.agents.get(key);
+    if (!view) return;
+    view.icon.setText(STATE_ICON[state]);
+    view.sprite.setAlpha(state === 'completed' || state === 'failed' ? 0.75 : 1);
+  }
+
+  private toolCue(key: string, tool: string): void {
+    const view = this.agents.get(key);
+    if (!view) return;
+    const cue = this.add.text(view.container.x, view.container.y - 60, tool, {
+      fontFamily: 'ui-monospace, Menlo, monospace', fontSize: px(11), color: '#ffffff',
+      backgroundColor: '#2d6cdf', padding: { x: 4, y: 2 }, resolution: 2,
+    }).setOrigin(0.5).setDepth(100000);
+    this.tweens.add({ targets: cue, y: cue.y - 24, alpha: 0, delay: 700, duration: 900, onComplete: () => cue.destroy() });
+  }
+
+  private say(key: string, text: string): void {
+    const view = this.agents.get(key);
+    if (!view) return;
+    view.bubble?.destroy();
+    const clipped = text.length > 90 ? `${text.slice(0, 90)}…` : text;
+    const body = this.add.text(0, 0, clipped, {
+      fontFamily: '-apple-system, "Segoe UI", sans-serif', fontSize: px(12), color: '#1d2233',
+      wordWrap: { width: 190 * TEXT, useAdvancedWrap: true }, resolution: 2,
+    }).setOrigin(0.5, 1);
+    const pad = 7;
+    const bg = this.add.graphics();
+    bg.fillStyle(0xffffff, 0.96);
+    bg.lineStyle(2, 0x1d2233, 0.25);
+    bg.fillRoundedRect(-body.width / 2 - pad, -body.height - pad, body.width + pad * 2, body.height + pad * 2, 8);
+    bg.strokeRoundedRect(-body.width / 2 - pad, -body.height - pad, body.width + pad * 2, body.height + pad * 2, 8);
+    bg.fillTriangle(-6, pad, 6, pad, 0, pad + 7);
+    const bubble = this.add.container(0, -66, [bg, body]);
+    view.container.add(bubble);
+    view.bubble = bubble;
+    this.tweens.add({
+      targets: bubble, alpha: 0, delay: 5000, duration: 600,
+      onComplete: () => {
+        if (view.bubble === bubble) view.bubble = null;
+        bubble.destroy();
+      },
+    });
+  }
+
+  private despawn(key: string): void {
+    const view = this.agents.get(key);
+    if (!view) return;
+    this.agents.delete(key);
+    view.walk?.stop();
+    this.tweens.add({ targets: view.container, alpha: 0, scale: 0.6, duration: 400, onComplete: () => view.container.destroy() });
+  }
+}
