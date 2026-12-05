@@ -8,12 +8,14 @@ interface Props {
   onPickWorkspace: () => void;
   onCancel: (runId: string) => void;
   onResolve: (runId: string, action: 'merge' | 'discard') => void;
+  onSettings: () => void;
+  onHelp: () => void;
 }
 
 const STATUS_COLOR = { running: color.warn, completed: color.ok, failed: color.error } as const;
 
 /** Workspace, the focused run's status and budget, and the actions that apply to it right now. */
-export function RunBar({ workspace, run, onPickWorkspace, onCancel, onResolve }: Props) {
+export function RunBar({ workspace, run, onPickWorkspace, onCancel, onResolve, onSettings, onHelp }: Props) {
   const needsResolution = run?.mode === 'write' && run.status !== 'running' && (!run.resolution || run.resolution.outcome === 'conflict');
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 12px', borderBottom: `1px solid ${color.border}`, background: color.panel, fontSize: 12 }}>
@@ -39,6 +41,10 @@ export function RunBar({ workspace, run, onPickWorkspace, onCancel, onResolve }:
           {run.resolution && <span style={{ color: run.resolution.outcome === 'conflict' ? color.error : color.ok }}>{run.resolution.outcome}</span>}
         </>
       )}
+      <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+        <button onClick={onHelp} aria-label="Help" title="Help (H)" style={button(color.muted)}>?</button>
+        <button onClick={onSettings} aria-label="Settings" title="Change model credentials" style={button(color.muted)}>⚙️</button>
+      </span>
     </div>
   );
 }

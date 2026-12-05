@@ -6,6 +6,7 @@ import { PERSONAS } from '../../world/personas.ts';
 import { subscribeScene } from '../../world/sceneFeed.ts';
 import { SpriteGenerator } from '../SpriteGenerator.ts';
 import { stepPlayer } from '../player.ts';
+import { isTyping } from '../../ui/controls.ts';
 
 /**
  * The office drawn in isometric 2.5D. It reads the same SceneModel as any other renderer: map
@@ -165,12 +166,11 @@ export class IsoWorldScene extends Phaser.Scene {
    * Escape leaves it. Window listeners, because the prompt input keeps keyboard focus most of the time.
    */
   private listenToKeys(): void {
-    const typing = (): boolean => document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (!typing()) this.keysDown.add(e.code);
-      if ((e.key === '/' || e.key === 'Enter') && !typing()) {
+      if (!isTyping()) this.keysDown.add(e.code);
+      if ((e.key === '/' || e.key === 'Enter') && !isTyping()) {
         e.preventDefault();
-        document.querySelector<HTMLInputElement>('input[aria-label="Prompt"]')?.focus();
+        document.querySelector<HTMLTextAreaElement>('[aria-label="Prompt"]')?.focus();
       }
       if (e.key === 'Escape') (document.activeElement as HTMLElement | null)?.blur();
     };
@@ -179,7 +179,7 @@ export class IsoWorldScene extends Phaser.Scene {
     };
     // Typing must not leave a movement key held.
     const onFocusIn = (): void => {
-      if (typing()) this.keysDown.clear();
+      if (isTyping()) this.keysDown.clear();
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);

@@ -1,0 +1,107 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { launch, makeRepo, setUp, stubFolderDialog, tempDir } from './helpers.ts';
+
+/** Controls the original app had: the prompt box, credentials, help, title, and layout. */
+
+const quickRun = [{ kind: 'finished', summary: 'Done.' }];
+
+async function ready(): Promise<Awaited<ReturnType<typeof launch>>> {
+  const launched = await launch(quickRun);
+  await setUp(launched.page);
+  await stubFolderDialog(launched.app, makeRepo());
+  await launched.page.getByRole('button', { name: /Pick a workspace/ }).click();
+  return launched;
+}
+
+test.describe('controls', () => {
+  test('the prompt box: Enter runs, Shift+Enter breaks the line, IME Enter waits, ↑ recalls', async () => {
+    const { app, page } = await ready();
+    const prompt = page.getByLabel('Prompt');
+
+    await prompt.fill('first prompt');
+    await prompt.press('Enter');
+    await expect(page.getByTestId('run-status')).toHaveText('completed');
+    await expect(page.getByTestId('run-log')).toContainText('first prompt');
+    await expect(prompt).toHaveValue('');
+
+    await prompt.fill('line one');
+    await prompt.press('Shift+Enter');
+    await prompt.pressSequentially('line two');
+    await expect(prompt).toHaveValue('line one\nline two');
+
+    // Enter that only finishes a composed Korean character must not send the prompt.
+    await prompt.fill('한글');
+    await prompt.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })));
+    await expect(prompt).toHaveValue('한글');
+
+    await prompt.fill('');
+    await prompt.press('ArrowUp');
+    await expect(prompt).toHaveValue('first prompt');
+    await prompt.press('ArrowDown');
+    await expect(prompt).toHaveValue('');
+    await app.close();
+  });
+
+  test('settings reopen the credentials screen, and cancel returns', async () => {
+    const { app, page } = await ready();
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByText('Connect a Claude model')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByLabel('Prompt')).toBeVisible();
+    await app.close();
+  });
+
+  test('credentials that cannot be read are explained, not silently asked for again', async () => {
+    const userData = tempDir('e2e-ud-');
+    writeFileSync(join(userData, 'credentials.bin'), 'not what the keychain wrote');
+    const { app, page } = await launch(quickRun, userData);
+    await expect(page.getByRole('alert')).toContainText('could not be read');
+    await app.close();
+  });
+
+  test('help opens with ? or H outside the prompt box and closes with Esc', async () => {
+    const { app, page } = await ready();
+    await page.getByLabel('Prompt').press('Escape');
+    await page.keyboard.press('?');
+    await expect(page.getByRole('dialog', { name: 'Help' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Help' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Help' }).click();
+    await expect(page.getByRole('dialog', { name: 'Help' })).toBeVisible();
+    await app.close();
+  });
+
+  test('the window title follows the run', async () => {
+    const { app, page } = await ready();
+    expect(await page.title()).toBe('Claude Gather Town');
+    await page.getByLabel('Prompt').fill('do it');
+    await page.getByLabel('Prompt').press('Enter');
+    await expect(page).toHaveTitle('completed · Claude Gather Town');
+    await app.close();
+  });
+
+  test('the side panel resizes, hides, and stays as left after a restart', async () => {
+    const launched = await ready();
+    const { page, userData } = launched;
+    const panel = page.getByTestId('side-panel');
+    const before = (await panel.boundingBox())!.width;
+    const handle = (await page.getByRole('separator', { name: 'Resize panel' }).boundingBox())!;
+    await page.mouse.move(handle.x + 2, handle.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(handle.x - 200, handle.y + 100, { steps: 5 });
+    await page.mouse.up();
+    expect((await panel.boundingBox())!.width).toBeGreaterThan(before + 150);
+
+    await page.getByRole('button', { name: 'Hide panel' }).click();
+    await expect(panel).toBeHidden();
+    await launched.app.close();
+
+    const again = await launch(quickRun, userData);
+    await expect(again.page.getByRole('button', { name: 'Show panel' })).toBeVisible();
+    await again.page.getByRole('button', { name: 'Show panel' }).click();
+    await expect(again.page.getByTestId('side-panel')).toBeVisible();
+    await again.app.close();
+  });
+});

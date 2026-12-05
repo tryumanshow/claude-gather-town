@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
-import { MAIN_JS, MOCK_KEYCHAIN, launch, listeners, makeRepo, pick, processTree, runToEnd, stubFolderDialog, tempDir } from './helpers.ts';
+import { MAIN_JS, MOCK_KEYCHAIN, launch, listeners, makeRepo, pick, processTree, runToEnd, setUp, stubFolderDialog, tempDir } from './helpers.ts';
 
 test.describe('boundary', () => {
   test('the renderer gets only window.gather, with no Node access', async () => {
@@ -119,13 +119,6 @@ test.describe('runs', () => {
 });
 
 test.describe('ui', () => {
-  /** Saves an API key through the setup screen; the mock keychain keeps it off the real one. */
-  async function setUp(page: Page): Promise<void> {
-    await page.getByLabel('API key').fill('sk-ant-e2e-not-a-real-key');
-    await page.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByRole('button', { name: /Pick a workspace/ })).toBeVisible();
-  }
-
   test('first run asks for credentials, never shows them again, and stores them encrypted', async () => {
     const { app, page, userData } = await launch([]);
     await expect(page.getByRole('button', { name: 'Google Vertex' })).toBeVisible();

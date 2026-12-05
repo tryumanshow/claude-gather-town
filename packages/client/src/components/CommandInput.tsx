@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import type { RunMode } from '@theater/protocol';
 import { Model } from '@theater/protocol';
+import { historyStep } from '../ui/controls.ts';
 import { DEFAULT_MODEL, MODEL_HINT, MODEL_LABEL } from '../ui/models.ts';
 import { button, color } from '../ui/theme.ts';
 
@@ -8,10 +10,13 @@ interface Props {
   disabled: boolean;
   /** Why the input is disabled, shown as the placeholder. */
   disabledReason?: string;
+  /** Earlier prompts, oldest first; ↑ and ↓ step through them. */
+  history: readonly string[];
   onSubmit: (prompt: string, mode: RunMode, model: Model) => void;
 }
 
 const MODEL_KEY = 'gather.model';
+const MAX_ROWS_PX = 160;
 
 /** The model picked last time, if it is still one the app offers. */
 function savedModel(): Model {
@@ -19,23 +24,67 @@ function savedModel(): Model {
   return parsed.success ? parsed.data : DEFAULT_MODEL;
 }
 
-/** Where the user asks for work. Read-only runs touch nothing; write runs work in their own worktree. */
-export function CommandInput({ disabled, disabledReason, onSubmit }: Props) {
+/**
+ * Where the user asks for work. Enter sends, Shift+Enter starts a new line, and Enter while an
+ * input method is composing (Korean, Japanese, Chinese) only finishes the character. ↑ and ↓ on the
+ * first or last line recall earlier prompts. Read-only runs touch nothing; write runs work in their
+ * own worktree.
+ */
+export function CommandInput({ disabled, disabledReason, history, onSubmit }: Props) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState<RunMode>('read');
   const [model, setModel] = useState<Model>(savedModel);
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
+  const [draft, setDraft] = useState('');
+  const area = useRef<HTMLTextAreaElement>(null);
 
-  const submit = () => {
+  // Grow with the text, up to a few lines.
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, MAX_ROWS_PX)}px`;
+  }, [text]);
+
+  const submit = (): void => {
     const prompt = text.trim();
     if (!prompt || disabled) return;
     onSubmit(prompt, mode, model);
     setText('');
+    setDraft('');
+    setHistoryIndex(null);
+  };
+
+  const recall = (direction: 'older' | 'newer'): void => {
+    const next = historyStep(history, historyIndex, direction);
+    if (historyIndex === null && next !== null) setDraft(text);
+    setHistoryIndex(next);
+    setText(next === null ? draft : history[next]!);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+      return;
+    }
+    const el = e.currentTarget;
+    const onFirstLine = !el.value.slice(0, el.selectionStart).includes('\n');
+    const onLastLine = !el.value.slice(el.selectionEnd).includes('\n');
+    if (e.key === 'ArrowUp' && onFirstLine && history.length > 0) {
+      e.preventDefault();
+      recall('older');
+    } else if (e.key === 'ArrowDown' && onLastLine && historyIndex !== null) {
+      e.preventDefault();
+      recall('newer');
+    }
   };
 
   return (
     <form
       onSubmit={(e) => { e.preventDefault(); submit(); }}
-      style={{ display: 'flex', gap: 8, padding: 12, borderTop: `1px solid ${color.border}`, background: color.panel }}
+      style={{ display: 'flex', alignItems: 'flex-end', gap: 8, padding: 12, borderTop: `1px solid ${color.border}`, background: color.panel }}
     >
       <div role="radiogroup" aria-label="Run mode" style={{ display: 'flex', gap: 4 }}>
         {(['read', 'write'] as const).map((m) => (
@@ -61,17 +110,23 @@ export function CommandInput({ disabled, disabledReason, onSubmit }: Props) {
           setModel(next);
           localStorage.setItem(MODEL_KEY, next);
         }}
-        style={{ padding: '0 8px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 13 }}
+        style={{ alignSelf: 'stretch', padding: '0 8px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 13 }}
       >
         {Model.options.map((m) => <option key={m} value={m}>{MODEL_LABEL[m]}</option>)}
       </select>
-      <input
+      <textarea
+        ref={area}
         aria-label="Prompt"
+        rows={1}
         value={text}
         disabled={disabled}
-        placeholder={disabled ? disabledReason : 'What should the team do?'}
-        onChange={(e) => setText(e.target.value)}
-        style={{ flex: 1, padding: '8px 12px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 14 }}
+        placeholder={disabled ? disabledReason : 'What should the team do?  (Enter to run, Shift+Enter for a new line, ↑ for earlier prompts)'}
+        onChange={(e) => {
+          setText(e.target.value);
+          setHistoryIndex(null);
+        }}
+        onKeyDown={onKeyDown}
+        style={{ flex: 1, resize: 'none', padding: '8px 12px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 14, fontFamily: 'inherit', lineHeight: 1.4 }}
       />
       <button type="submit" disabled={disabled || !text.trim()} style={button(color.accent, true)}>Run</button>
     </form>

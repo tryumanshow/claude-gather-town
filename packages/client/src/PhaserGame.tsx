@@ -9,6 +9,7 @@ export function PhaserGame() {
 
   useEffect(() => {
     if (gameRef.current || !containerRef.current) return;
+    let observer: ResizeObserver | undefined;
 
     try {
       const config: Phaser.Types.Core.GameConfig = {
@@ -28,12 +29,17 @@ export function PhaserGame() {
       };
 
       gameRef.current = new Phaser.Game(config);
+      // The panel divider changes the map's width without a window resize; refit on any size change.
+      const container = containerRef.current;
+      observer = new ResizeObserver(() => gameRef.current?.scale.resize(container.clientWidth, container.clientHeight));
+      observer.observe(container);
     } catch (err) {
       console.error('Phaser init error:', err);
       setError(String(err));
     }
 
     return () => {
+      observer?.disconnect();
       gameRef.current?.destroy(true);
       gameRef.current = null;
     };

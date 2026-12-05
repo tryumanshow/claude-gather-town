@@ -34,6 +34,14 @@ describe('SecretStore', () => {
     expect(store.status()).toEqual({ configured: true, kind: 'api_key' });
   });
 
+  it('says why when saved credentials cannot be read, instead of looking unset', () => {
+    const path = file();
+    new SecretStore(path, fakeSafeStorage()).save({ kind: 'api_key', apiKey: 'sk-ant-secret' });
+    const changedKeychain = new SecretStore(path, fakeSafeStorage({ decryptString: () => { throw new Error('bad decrypt'); } }));
+    expect(changedKeychain.status()).toEqual({ configured: false, problem: expect.stringMatching(/could not be read/) });
+    expect(new SecretStore(file(), fakeSafeStorage()).status()).toEqual({ configured: false });
+  });
+
   it('refuses to store when no keychain is available', () => {
     const store = new SecretStore(file(), fakeSafeStorage({ isEncryptionAvailable: () => false }));
     expect(() => store.save({ kind: 'api_key', apiKey: 'k' })).toThrow(/keychain/);

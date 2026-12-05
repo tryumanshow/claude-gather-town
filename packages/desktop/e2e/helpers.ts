@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ElectronApplication, Page } from '@playwright/test';
-import { _electron as electron } from '@playwright/test';
+import { _electron as electron, expect } from '@playwright/test';
 
 export const MAIN_JS = fileURLToPath(new URL('../dist/main.cjs', import.meta.url));
 /** Chromium's in-memory keychain: safeStorage works without touching the real login keychain. */
@@ -36,6 +36,13 @@ export function makeRepo(): string {
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '-A'], { cwd: repo });
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init'], { cwd: repo });
   return repo;
+}
+
+/** Saves an API key through the setup screen; the mock keychain keeps it off the real one. */
+export async function setUp(page: Page): Promise<void> {
+  await page.getByLabel('API key').fill('sk-ant-e2e-not-a-real-key');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('button', { name: /Pick a workspace/ })).toBeVisible();
 }
 
 /** Makes the OS folder dialog return `folder`, as if the user picked it. */

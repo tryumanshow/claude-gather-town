@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { followsBottom } from '../ui/controls.ts';
 import type { LogEntry, WorldState } from '../world/worldState.ts';
 import { color } from '../ui/theme.ts';
 
@@ -22,13 +23,25 @@ const KIND_COLOR: Partial<Record<LogEntry['kind'], string>> = {
 /** The focused run's event log, as recorded. */
 export function RunLog({ world, runId }: Props) {
   const entries = world.log.filter((e) => e.runId === runId && e.kind !== 'usage_updated');
-  const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // Whether the user is at the end of the log; scrolling up to read stops the auto-scroll.
+  const following = useRef(true);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' });
+    if (following.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [entries.length]);
 
   return (
-    <div data-testid="run-log" style={{ flex: 1, overflow: 'auto', padding: 12, fontSize: 12, fontFamily: 'Menlo, monospace' }}>
+    <div
+      ref={box}
+      data-testid="run-log"
+      onScroll={(e) => { following.current = followsBottom(e.currentTarget); }}
+      style={{ flex: 1, overflow: 'auto', padding: 12, fontSize: 12, fontFamily: 'Menlo, monospace', position: 'relative' }}
+    >
+      {entries.length > 0 && (
+        <div style={{ position: 'sticky', top: -12, margin: '-12px -12px 8px', padding: '4px 12px', background: color.bg, color: color.muted, fontSize: 11, zIndex: 1 }}>
+          {entries.length} entries
+        </div>
+      )}
       {entries.length === 0 && <p style={{ color: color.muted }}>No run yet. Pick a workspace and ask for something.</p>}
       {entries.map((e) => {
         const agent = e.agentKey ? world.agents[e.agentKey] : undefined;
@@ -40,7 +53,6 @@ export function RunLog({ world, runId }: Props) {
           </div>
         );
       })}
-      <div ref={end} />
     </div>
   );
 }

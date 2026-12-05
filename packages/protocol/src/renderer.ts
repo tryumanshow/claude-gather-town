@@ -10,7 +10,10 @@ export const ModelAuth = z.discriminatedUnion('kind', [
 export type ModelAuth = z.infer<typeof ModelAuth>;
 
 /** What the renderer may know about credentials: whether and how they are set, never the secret. */
-export type AuthStatus = { configured: false } | { configured: true; kind: ModelAuth['kind'] };
+export type AuthStatus =
+  /** `problem`: saved credentials exist but could not be read (for example, the keychain entry changed). */
+  | { configured: false; problem?: string }
+  | { configured: true; kind: ModelAuth['kind'] };
 
 export type CommandResult =
   | { ok: true; runId?: string; events?: EventEnvelope[]; runIds?: string[] }

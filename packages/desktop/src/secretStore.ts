@@ -50,7 +50,7 @@ export class SecretStore {
       const auth = this.load();
       return auth ? { configured: true, kind: auth.kind } : { configured: false };
     } catch {
-      return { configured: false };
+      return { configured: false, problem: 'Saved credentials could not be read, so they need to be entered again. This happens when the OS keychain entry changed.' };
     }
   }
 }

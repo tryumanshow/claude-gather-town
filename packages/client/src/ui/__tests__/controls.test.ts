@@ -1,0 +1,67 @@
+import type { DomainEvent, EventEnvelope } from '@theater/protocol';
+import { describe, expect, it } from 'vitest';
+import { project } from '../../world/worldState.ts';
+import { clampSplit, followsBottom, historyStep, promptHistory, windowTitle } from '../controls.ts';
+
+const BUDGET = { maxTurns: 10, maxUsd: 1, timeoutMs: 1000 };
+const started = (prompt: string): DomainEvent => ({ kind: 'run_started', prompt, mode: 'read', workspacePath: '/r', cwd: '/r', budget: BUDGET });
+const envelope = (runId: string, seq: number, event: DomainEvent, second: number): EventEnvelope =>
+  ({ schemaVersion: 1, runId, seq, at: `2026-01-01T00:00:${String(second).padStart(2, '0')}.000Z`, event });
+
+describe('promptHistory', () => {
+  it('lists past prompts oldest first, without repeating the same prompt twice in a row', () => {
+    const world = project([
+      envelope('a', 1, started('fix the test'), 1),
+      envelope('b', 1, started('fix the test'), 2),
+      envelope('c', 1, started('add a login page'), 3),
+    ]);
+    expect(promptHistory(world)).toEqual(['fix the test', 'add a login page']);
+  });
+});
+
+describe('historyStep', () => {
+  const history = ['one', 'two', 'three'];
+  it('walks back from the draft to the newest prompt, then older ones, and stops at the oldest', () => {
+    expect(historyStep(history, null, 'older')).toBe(2);
+    expect(historyStep(history, 2, 'older')).toBe(1);
+    expect(historyStep(history, 0, 'older')).toBe(0);
+  });
+  it('walks forward and returns to the draft past the newest', () => {
+    expect(historyStep(history, 1, 'newer')).toBe(2);
+    expect(historyStep(history, 2, 'newer')).toBeNull();
+    expect(historyStep(history, null, 'newer')).toBeNull();
+  });
+  it('does nothing with no history', () => {
+    expect(historyStep([], null, 'older')).toBeNull();
+  });
+});
+
+describe('followsBottom', () => {
+  it('follows new lines only while the log is scrolled to (near) the bottom', () => {
+    expect(followsBottom({ scrollTop: 600, clientHeight: 400, scrollHeight: 1000 })).toBe(true);
+    expect(followsBottom({ scrollTop: 580, clientHeight: 400, scrollHeight: 1000 })).toBe(true);
+    expect(followsBottom({ scrollTop: 200, clientHeight: 400, scrollHeight: 1000 })).toBe(false);
+  });
+});
+
+describe('windowTitle', () => {
+  it('shows working agents and the run status, or just the app name', () => {
+    expect(windowTitle(project([]))).toBe('Claude Gather Town');
+    const world = project([
+      envelope('r', 1, started('x'), 1),
+      envelope('r', 2, { kind: 'subagent_spawned', agentId: 's1', parentAgentId: 'lead', description: 'd' }, 2),
+    ]);
+    expect(windowTitle(world)).toBe('(2) running · Claude Gather Town');
+    const done = project([...[envelope('r', 1, started('x'), 1)], envelope('r', 2, { kind: 'run_completed', summary: 'ok' }, 2)]);
+    expect(windowTitle(done)).toBe('completed · Claude Gather Town');
+  });
+});
+
+describe('clampSplit', () => {
+  it('keeps the map between 25% and 85% of the width', () => {
+    expect(clampSplit(0.1)).toBe(0.25);
+    expect(clampSplit(0.6)).toBe(0.6);
+    expect(clampSplit(0.95)).toBe(0.85);
+    expect(clampSplit(Number.NaN)).toBe(0.6);
+  });
+});
