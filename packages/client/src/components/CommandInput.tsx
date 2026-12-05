@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import type { RunMode } from '@theater/protocol';
+import type { RunMode, Strategy } from '@theater/protocol';
 import { Model } from '@theater/protocol';
 import { historyStep } from '../ui/controls.ts';
+import { parseSlash } from '../ui/slash.ts';
+import { QUICK_ACTIONS, STRATEGY_CHOICES } from '../ui/strategies.ts';
 import { DEFAULT_MODEL, MODEL_HINT, MODEL_LABEL } from '../ui/models.ts';
 import { button, color } from '../ui/theme.ts';
 
@@ -17,7 +19,7 @@ interface Props {
   onNewSession: () => void;
   /** A run is going: what you type goes to its lead as a message instead of starting a run. */
   running: boolean;
-  onSubmit: (prompt: string, mode: RunMode, model: Model) => void;
+  onSubmit: (prompt: string, mode: RunMode, model: Model, strategy: Strategy | undefined) => void;
 }
 
 const MODEL_KEY = 'gather.model';
@@ -57,6 +59,10 @@ export function CommandInput({ disabled, disabledReason, history, continuing, on
   const [text, setText] = useState('');
   const [mode, setMode] = useState<RunMode>('read');
   const [model, setModel] = useState<Model>(savedModel);
+  const [choice, setChoice] = useState('auto');
+  /** A quick action's own split (e.g. Code Review's three reviewers); dropped when the picker changes. */
+  const [actionStrategy, setActionStrategy] = useState<Strategy | undefined>(undefined);
+  const [problem, setProblem] = useState<string | null>(null);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const [draft, setDraft] = useState('');
   const area = useRef<HTMLTextAreaElement>(null);
@@ -70,9 +76,17 @@ export function CommandInput({ disabled, disabledReason, history, continuing, on
   }, [text]);
 
   const submit = (): void => {
-    const prompt = text.trim();
-    if (!prompt || disabled) return;
-    onSubmit(prompt, mode, model);
+    if (!text.trim() || disabled) return;
+    // While a run is going the text is a message to the lead, never a command.
+    const parsed = running ? { prompt: text.trim() } : parseSlash(text);
+    if ('error' in parsed) {
+      setProblem(parsed.error);
+      return;
+    }
+    setProblem(null);
+    const picked = STRATEGY_CHOICES.find((c) => c.id === choice)?.strategy;
+    onSubmit(parsed.prompt, mode, model, parsed.strategy ?? actionStrategy ?? picked);
+    setActionStrategy(undefined);
     setText('');
     setDraft('');
     setHistoryIndex(null);
@@ -106,8 +120,32 @@ export function CommandInput({ disabled, disabledReason, history, continuing, on
 
   return (
     <div style={{ borderTop: `1px solid ${color.border}`, background: color.panel }}>
-    <div data-testid="session" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px 0', fontSize: 11, color: color.muted }}>
-      <SessionLine running={running} continuing={continuing} onNewSession={onNewSession} />
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px 0', fontSize: 11, color: color.muted }}>
+      <span data-testid="session" style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <SessionLine running={running} continuing={continuing} onNewSession={onNewSession} />
+      </span>
+      {!running && (
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
+          {QUICK_ACTIONS.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                setMode(action.mode);
+                setChoice(action.choice);
+                setActionStrategy(action.strategy);
+                setText(action.prefix);
+                area.current?.focus();
+              }}
+              style={{ ...button(color.muted), padding: '2px 8px', fontSize: 11 }}
+            >
+              {action.label}
+            </button>
+          ))}
+        </span>
+      )}
+      {problem && <span role="alert" style={{ color: color.error }}>{problem}</span>}
     </div>
     <form
       onSubmit={(e) => { e.preventDefault(); submit(); }}
@@ -143,6 +181,19 @@ export function CommandInput({ disabled, disabledReason, history, continuing, on
       >
         {Model.options.map((m) => <option key={m} value={m}>{MODEL_LABEL[m]}</option>)}
       </select>
+      <select
+        aria-label="Work"
+        disabled={running}
+        value={choice}
+        title="Who does the work: the lead alone, parallel subagents, or the team. /single, /subagent and /team in the prompt do the same."
+        onChange={(e) => {
+          setChoice(e.target.value);
+          setActionStrategy(undefined);
+        }}
+        style={{ alignSelf: 'stretch', padding: '0 8px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 13 }}
+      >
+        {STRATEGY_CHOICES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+      </select>
       <textarea
         ref={area}
         aria-label="Prompt"
@@ -153,6 +204,7 @@ export function CommandInput({ disabled, disabledReason, history, continuing, on
         onChange={(e) => {
           setText(e.target.value);
           setHistoryIndex(null);
+          setProblem(null);
         }}
         onKeyDown={onKeyDown}
         style={{ flex: 1, resize: 'none', padding: '8px 12px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 14, fontFamily: 'inherit', lineHeight: 1.4 }}

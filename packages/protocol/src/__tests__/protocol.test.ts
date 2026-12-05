@@ -65,6 +65,15 @@ describe('parseCommandEnvelope', () => {
     expect(parseCommandEnvelope({ commandId: id, command: { kind: 'send_message', runId: 'r', text: '' } }).ok).toBe(false);
   });
 
+  it('accepts a start_run with a strategy, and rejects unknown teammates or too many subagents', () => {
+    const run = (strategy: unknown) => ({ commandId: id, command: { kind: 'start_run', prompt: 'x', mode: 'read', workspacePath: '/r', strategy } });
+    expect(parseCommandEnvelope(run({ kind: 'single' })).ok).toBe(true);
+    expect(parseCommandEnvelope(run({ kind: 'subagents', count: 3 })).ok).toBe(true);
+    expect(parseCommandEnvelope(run({ kind: 'team', size: 2, members: ['alex', 'jordan'] })).ok).toBe(true);
+    expect(parseCommandEnvelope(run({ kind: 'team', members: ['nobody'] })).ok).toBe(false);
+    expect(parseCommandEnvelope(run({ kind: 'subagents', count: 50 })).ok).toBe(false);
+  });
+
   it('rejects a command without a uuid commandId', () => {
     expect(parseCommandEnvelope({ commandId: 'abc', command: { kind: 'cancel_run', runId: 'r' } }).ok).toBe(false);
   });

@@ -1,4 +1,5 @@
 import type { Budget, DomainEvent, EventEnvelope, Model, RunFailureReason, RunMode } from '@theater/protocol';
+import { strategyLabel } from '../ui/strategies.ts';
 
 /**
  * The renderer's whole view of the world, derived only from recorded events.
@@ -122,9 +123,15 @@ export function activityForTool(tool: string): Activity {
 
 export const agentKey = (runId: string, agentId: string): string => `${runId}/${agentId}`;
 
+/** The parenthesised notes after "Write run" in the log: the split and whether it continues a conversation. */
+function runNotes(event: DomainEvent & { kind: 'run_started' }): string {
+  const notes = [strategyLabel(event.strategy), event.continuesRunId ? 'continues the conversation' : null].filter(Boolean);
+  return notes.length > 0 ? ` (${notes.join(', ')})` : '';
+}
+
 function logText(event: DomainEvent): string {
   switch (event.kind) {
-    case 'run_started': return `${event.mode === 'write' ? 'Write' : 'Read-only'} run${event.continuesRunId ? ' (continues the conversation)' : ''}: ${event.prompt}`;
+    case 'run_started': return `${event.mode === 'write' ? 'Write' : 'Read-only'} run${runNotes(event)}: ${event.prompt}`;
     case 'agent_message': return event.text;
     case 'tool_used': return event.summary;
     case 'tool_result': return event.isError ? `✗ ${event.preview}` : event.preview;

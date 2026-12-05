@@ -1,4 +1,5 @@
 import type { DomainEvent, EventEnvelope } from '@theater/protocol';
+import { TEAM } from '@theater/protocol';
 import { describe, expect, it } from 'vitest';
 import { LEAD_PERSONA_ID, PERSONAS } from '../personas.ts';
 import { sceneExtras, sceneModel, zoneSlot } from '../sceneModel.ts';
@@ -206,6 +207,12 @@ describe('talking to the lead during a run', () => {
 
     const backToWork = project(run('r1', [...events, { kind: 'agent_message', agentId: 'lead', text: 'Sure.' }, { kind: 'tool_used', agentId: 'lead', toolUseId: 't', tool: 'Read', summary: 'Read: a', filePath: 'a' }]));
     expect(sceneModel(backToWork).find((a) => a.key === 'r1/lead')).toMatchObject({ zone: 'research-lab' });
+  });
+});
+
+describe('team roster', () => {
+  it('has a persona on the map for every teammate the lead can call', () => {
+    for (const member of TEAM) expect(PERSONAS.map((p) => p.id)).toContain(member.id);
   });
 });
 

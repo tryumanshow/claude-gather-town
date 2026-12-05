@@ -16,6 +16,38 @@ async function ready(): Promise<Awaited<ReturnType<typeof launch>>> {
 }
 
 test.describe('controls', () => {
+  test('work splits: slash commands, the work picker and quick actions reach the run', async () => {
+    const { page } = await ready();
+    const prompt = page.getByLabel('Prompt');
+    await prompt.fill('/team --size 2 --roles frontend,jordan build signup');
+    await prompt.press('Enter');
+    await expect(page.getByTestId('run-log')).toContainText('Read-only run (team of alex, jordan): build signup');
+    await expect(page.getByTestId('run-status')).toHaveText('completed');
+
+    await prompt.fill('/team --roles astronaut go');
+    await prompt.press('Enter');
+    await expect(page.getByRole('alert')).toHaveText('No teammate matches "astronaut".');
+
+    await page.getByLabel('Work').selectOption('single');
+    await prompt.fill('tidy up');
+    await prompt.press('Enter');
+    await expect(page.getByTestId('run-log')).toContainText('run (single): tidy up');
+    await expect(page.getByTestId('run-status')).toHaveText('completed');
+
+    await page.getByRole('button', { name: /Explore/ }).click();
+    await expect(prompt).toHaveValue('Explore the codebase and explain: ');
+    await expect(page.getByLabel('Work')).toHaveValue('sub3');
+    await prompt.pressSequentially('the store');
+    await prompt.press('Enter');
+    await expect(page.getByTestId('run-log')).toContainText('Read-only run (subagents ×3): Explore the codebase and explain: the store');
+    await expect(page.getByTestId('run-status')).toHaveText('completed');
+
+    await page.getByRole('button', { name: /Code Review/ }).click();
+    await prompt.pressSequentially('the auth module');
+    await prompt.press('Enter');
+    await expect(page.getByTestId('run-log')).toContainText('(team of riley, dana, minjun): Review the current changes for bugs, security and design: the auth module');
+  });
+
   test('during a run the prompt box messages the lead, and the message is logged', async () => {
     const { app, page } = await launch([{ kind: 'agent_message', agentId: 'lead', text: 'Working on it.' }, { kind: 'hang' }]);
     await setUp(page);

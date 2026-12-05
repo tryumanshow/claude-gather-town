@@ -5,6 +5,7 @@ import type { ModelAuth } from '@theater/protocol';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentRunParams, AgentRuntime, RuntimeEvent } from '../ports.js';
 import { SdkEventMapper } from './sdkEventMapper.js';
+import { strategyOptions } from '../domain/strategy.js';
 
 /** A program that runs the Claude Code CLI, with variables added to its environment. */
 export interface ClaudeSdkRuntimeConfig {
@@ -24,6 +25,9 @@ export interface ClaudeSdkRuntimeConfig {
  * switches) that make no sense inside a run. Native builds also leave out Grep and Glob unless
  * asked, which would push read runs to search through Bash. Names a build lacks are ignored.
  */
+/** Tools that start or manage subagents; a single run works without them. */
+const DELEGATION_TOOLS: ReadonlySet<string> = new Set(['Task', 'Agent', 'TaskOutput', 'TaskStop']);
+
 export const RUN_TOOLS: readonly string[] = [
   'Read', 'Glob', 'Grep', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch',
   'Task', 'Agent', 'TaskOutput', 'TaskStop', 'TodoWrite', 'ToolSearch',
@@ -76,7 +80,7 @@ async function* userTurns(prompt: string, messages: AsyncIterable<string> | unde
 export class ClaudeSdkRuntime implements AgentRuntime {
   constructor(private readonly config: ClaudeSdkRuntimeConfig) {}
 
-  async *run({ prompt, cwd, maxTurns, maxUsd, model, resume, messages, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
+  async *run({ prompt, cwd, maxTurns, maxUsd, model, resume, messages, strategy, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
     // Claude Code reports paths under the resolved cwd (on macOS /var is /private/var).
     const mapper = new SdkEventMapper([cwd, realpathSync(cwd)]);
     const controller = new AbortController();
@@ -100,6 +104,7 @@ export class ClaudeSdkRuntime implements AgentRuntime {
       };
     };
 
+    const split = strategyOptions(strategy);
     const options: Options = {
       cwd,
       model: model ?? this.config.model,
@@ -112,8 +117,9 @@ export class ClaudeSdkRuntime implements AgentRuntime {
       // Saved in the app's private config dir, so a later run can resume the conversation.
       persistSession: true,
       ...(resume ? { resume } : {}),
-      systemPrompt: { type: 'preset', preset: 'claude_code' },
-      tools: [...RUN_TOOLS],
+      systemPrompt: { type: 'preset', preset: 'claude_code', ...(split.instruction ? { append: split.instruction } : {}) },
+      tools: split.delegate ? [...RUN_TOOLS] : RUN_TOOLS.filter((tool) => !DELEGATION_TOOLS.has(tool)),
+      agents: split.agents,
       permissionMode: 'default',
       hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
       ...(this.config.cliPath ? { pathToClaudeCodeExecutable: this.config.cliPath } : {}),

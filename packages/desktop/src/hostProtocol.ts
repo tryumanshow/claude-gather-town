@@ -1,4 +1,4 @@
-import { DomainEvent, ModelAuth, PermissionDecision } from '@theater/protocol';
+import { DomainEvent, ModelAuth, PermissionDecision, Strategy } from '@theater/protocol';
 import type { RuntimeEvent } from '@theater/core';
 import { z } from 'zod';
 
@@ -39,6 +39,7 @@ export const MainToHost = z.discriminatedUnion('type', [
       maxUsd: z.number().positive(),
       model: z.string().optional(),
       resume: z.string().optional(),
+      strategy: Strategy.optional(),
     }),
   }),
   z.strictObject({ type: z.literal('gate_reply'), id: z.number().int(), decision: PermissionDecision }),

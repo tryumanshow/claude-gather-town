@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Strategy } from './team.js';
 
 /**
  * Domain events: facts about what an agent run actually did.
@@ -44,6 +45,8 @@ export const DomainEvent = z.discriminatedUnion('kind', [
     model: Model.optional(),
     /** The run whose conversation this one continues (its Claude Code session was resumed). */
     continuesRunId: z.string().optional(),
+    /** How the lead was asked to split the work; absent: its own call. */
+    strategy: Strategy.optional(),
   }),
   z.strictObject({
     kind: z.literal('user_message'),

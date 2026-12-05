@@ -1,4 +1,4 @@
-import type { Budget, DomainEvent, EventEnvelope, Model, PermissionDecision, RunFailureReason, RunMode } from '@theater/protocol';
+import type { Budget, DomainEvent, EventEnvelope, Model, PermissionDecision, RunFailureReason, RunMode, Strategy } from '@theater/protocol';
 import { TERMINAL_EVENT_KINDS } from '@theater/protocol';
 import type { PolicyRule } from '../domain/permissionPolicy.js';
 import { evaluatePolicy } from '../domain/permissionPolicy.js';
@@ -26,6 +26,7 @@ export interface StartRunInput {
   model?: Model;
   /** An earlier run whose conversation this one continues, if it saved a session. */
   continueRunId?: string;
+  strategy?: Strategy;
 }
 
 interface Failure {
@@ -97,6 +98,7 @@ export class RunService {
       budget: this.deps.budget,
       ...(input.model ? { model: input.model } : {}),
       ...(resume ? { continuesRunId: input.continueRunId } : {}),
+      ...(input.strategy ? { strategy: input.strategy } : {}),
     });
 
     const controller = new AbortController();
@@ -202,7 +204,7 @@ export class RunService {
 
     try {
       const gate = this.makeGate(runId, input.mode, cwd, signal);
-      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, model: input.model, resume, messages: inbox, gate, signal };
+      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, model: input.model, resume, messages: inbox, strategy: input.strategy, gate, signal };
       for await (const event of runtime.run(params)) {
         if (currentFailure()) break;
         if (event.kind === 'finished') {

@@ -236,8 +236,8 @@
 - [x] 이어서 대화: 다음 프롬프트가 이전 run 의 세션을 이어받음 (SDK resume, 다른 폴더(worktree)에서도 이어짐을 실제로 확인), "새 세션" 버튼
 - [x] run 중에도 Lead 에게 말 걸기 (SDK 스트리밍 입력), 답하면 Lead 가 내 책상으로 와서 말함
   - 같이 고친 버그: 백그라운드 서브에이전트(Haiku 가 자주 씀)를 쓰면 Lead 의 첫 결과에서 run 이 끝나버리고 캐릭터도 먼저 사라짐. 서브에이전트 task 알림이 올 때까지 run 과 캐릭터를 유지
-- [ ] 작업 방식: Single / Subagent(N) / Team 선택과 /single /subagent /team 명령, 빠른 실행 칩. 실제 SDK 설정(서브에이전트 허용, agents 정의, 지시문)으로 구현
-- [ ] 페르소나를 실제 서브에이전트 정의(agents)로 등록해 subagent_type 으로 페르소나가 맞춰지게
+- [x] 작업 방식: Single / Subagent(N) / Team 선택과 /single /subagent /team 명령, 빠른 실행 칩. 실제 SDK 설정(서브에이전트 허용, agents 정의, 지시문)으로 구현
+- [x] 페르소나를 실제 서브에이전트 정의(agents)로 등록해 subagent_type 으로 페르소나가 맞춰지게 (실제 API 로 Riley 호출 확인)
 - [ ] Lead 질문 창: AskUserQuestion 을 다시 열고 앱에서 답함
 - [ ] 작업 보드 (할 일 / 진행 / 완료): 에이전트의 실제 TodoWrite 와 run 상태로
 - [ ] 지난 run 보기, 그리고 지난 run 을 속도 조절(0.5~3배)해서 다시 재생 (원래의 속도 버튼 자리)

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Model, PermissionDecision, RunMode } from './events.js';
+import { Strategy } from './team.js';
 
 /** Requests from the renderer to the core. Each carries a commandId so a retry is applied once. */
 export const Command = z.discriminatedUnion('kind', [
@@ -11,6 +12,7 @@ export const Command = z.discriminatedUnion('kind', [
     model: Model.optional(),
     /** Continue this earlier run's conversation; absent starts a new one. */
     continueRunId: z.string().min(1).optional(),
+    strategy: Strategy.optional(),
   }),
   z.strictObject({
     kind: z.literal('send_message'),

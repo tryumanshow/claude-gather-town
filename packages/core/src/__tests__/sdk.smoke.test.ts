@@ -125,4 +125,20 @@ describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
     expect(events).toContainEqual({ kind: 'user_message', text: 'Also: end your final reply with the word zebra.' });
     expect(events.at(-1)).toMatchObject({ kind: 'run_completed', summary: expect.stringMatching(/zebra/i) });
   });
+
+  it('a team run calls the chosen teammate by name, so the map can draw that persona', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gather-team-'));
+    const repo = join(root, 'repo');
+    execFileSync('git', ['init', '-q', repo]);
+    writeFileSync(join(repo, 'notes.txt'), 'the secret word is osprey\n');
+    const { service, store } = smokeService(root, { maxTurns: 8, maxUsd: 0.5, timeoutMs: 150_000 });
+    const { runId, done } = await service.start({
+      prompt: 'Have your teammate read notes.txt and tell you the secret word, then reply with only that word.',
+      mode: 'read', workspacePath: repo, model: 'claude-haiku-5-5', strategy: { kind: 'team', members: ['riley'] },
+    });
+    await done;
+    const events = store.read(runId, 0).map((e) => e.event);
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'subagent_spawned', personaId: 'riley' }));
+    expect(events.at(-1)).toMatchObject({ kind: 'run_completed', summary: expect.stringMatching(/osprey/i) });
+  });
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AuthStatus, Model, ModelAuth, RunMode } from '@theater/protocol';
+import type { AuthStatus, Model, ModelAuth, RunMode, Strategy } from '@theater/protocol';
 import { PhaserGame } from './PhaserGame.tsx';
 import { RunSummary } from './components/RunSummary.tsx';
 import { TeamPanel } from './components/TeamPanel.tsx';
@@ -214,14 +214,14 @@ export default function App() {
         disabled={!workspace}
         disabledReason="Pick a workspace first"
         running={busy}
-        onSubmit={(text: string, mode: RunMode, model: Model) => {
+        onSubmit={(text: string, mode: RunMode, model: Model, strategy: Strategy | undefined) => {
           if (!workspace) return;
           if (busy && run) {
             void send({ kind: 'send_message', runId: run.runId, text });
             return;
           }
           setFreshSession(false);
-          void send({ kind: 'start_run', prompt: text, mode, workspacePath: workspace, model, ...(continueRunId ? { continueRunId } : {}) });
+          void send({ kind: 'start_run', prompt: text, mode, workspacePath: workspace, model, ...(continueRunId ? { continueRunId } : {}), ...(strategy ? { strategy } : {}) });
         }}
       />
       {showHelp && <HelpOverlay onClose={() => setShowHelp(false)} />}
