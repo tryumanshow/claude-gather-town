@@ -72,3 +72,30 @@ export function subscribeBackground(listener: (dataUrl: string | null) => void):
   listener(current);
   return () => listeners.delete(listener);
 }
+
+/** What surrounds the office when no picture is uploaded. */
+export type MapTheme = 'office' | 'garden';
+export const MAP_THEMES: ReadonlyArray<{ id: MapTheme; label: string }> = [
+  { id: 'office', label: 'Office floor' },
+  { id: 'garden', label: 'Night garden' },
+];
+const THEME_KEY = 'gather.mapTheme';
+
+export function savedTheme(): MapTheme {
+  return localStorage.getItem(THEME_KEY) === 'garden' ? 'garden' : 'office';
+}
+
+let theme: MapTheme | null = null;
+const themeListeners = new Set<(theme: MapTheme) => void>();
+
+export function publishTheme(next: MapTheme): void {
+  theme = next;
+  localStorage.setItem(THEME_KEY, next);
+  for (const listener of themeListeners) listener(next);
+}
+
+export function subscribeTheme(listener: (theme: MapTheme) => void): () => void {
+  themeListeners.add(listener);
+  listener(theme ?? savedTheme());
+  return () => themeListeners.delete(listener);
+}

@@ -9,7 +9,8 @@ import { subscribeScene } from '../../world/sceneFeed.ts';
 import { SpriteGenerator } from '../SpriteGenerator.ts';
 import { stepPlayer } from '../player.ts';
 import { isTyping } from '../../ui/controls.ts';
-import { coverRect, subscribeBackground } from '../../ui/background.ts';
+import type { MapTheme } from '../../ui/background.ts';
+import { coverRect, subscribeBackground, subscribeTheme } from '../../ui/background.ts';
 
 /**
  * The office drawn in isometric 2.5D. It reads the same SceneModel as any other renderer: map
@@ -70,6 +71,8 @@ const STATE_ICON: Record<SceneState, string> = {
 interface Shade { top: number; left: number; right: number }
 
 const GRASS = 0x15291f;
+/** The office floor's carpet, also the colour past its edge. */
+const CARPET = 0x353c4a;
 const CANOPY = [0x1f5a3a, 0x24693f, 0x2d7a49] as const;
 /** How far, in tiles, the grounds reach past the office: enough to fill any panel shape. */
 const GROUNDS = 40;
@@ -131,8 +134,11 @@ export class IsoWorldScene extends Phaser.Scene {
   private zoneHere: ZoneName | 'hall' | null = null;
   private banner: Phaser.GameObjects.Text | null = null;
   private tone: Phaser.FX.ColorMatrix | null = null;
-  /** The drawn night grounds, hidden while an uploaded picture is the map's background. */
-  private grounds: Phaser.GameObjects.GameObject[] = [];
+  /** The drawn surroundings of each theme; only the chosen one shows, and none under an uploaded picture. */
+  private gardenObjects: Phaser.GameObjects.GameObject[] = [];
+  private officeObjects: Phaser.GameObjects.GameObject[] = [];
+  private theme: MapTheme = 'office';
+  private hasPicture = false;
   private backdrop: Phaser.GameObjects.Image | null = null;
   private backdropCount = 0;
 
@@ -145,9 +151,12 @@ export class IsoWorldScene extends Phaser.Scene {
     SpriteGenerator.createAnimations(this);
     this.alive = true;
 
-    const firstGround = this.children.list.length;
+    const firstGarden = this.children.list.length;
     this.buildSurroundings();
-    this.grounds = this.children.list.slice(firstGround);
+    this.gardenObjects = this.children.list.slice(firstGarden);
+    const firstOffice = this.children.list.length;
+    this.buildOfficeFloor();
+    this.officeObjects = this.children.list.slice(firstOffice);
     this.buildFloor();
     this.buildWalls();
     this.buildFurniture();
@@ -160,7 +169,14 @@ export class IsoWorldScene extends Phaser.Scene {
     const unsubscribeBackground = subscribeBackground((dataUrl) => {
       if (this.alive) this.setBackdrop(dataUrl);
     });
-    this.events.once('shutdown', unsubscribeBackground);
+    const unsubscribeTheme = subscribeTheme((next) => {
+      this.theme = next;
+      if (this.alive) this.showSurroundings();
+    });
+    this.events.once('shutdown', () => {
+      unsubscribeBackground();
+      unsubscribeTheme();
+    });
     const unsubscribe = subscribeScene((model) => {
       if (this.alive) this.reconcile(model);
     });
@@ -194,7 +210,8 @@ export class IsoWorldScene extends Phaser.Scene {
   private setBackdrop(dataUrl: string | null): void {
     this.backdrop?.destroy();
     this.backdrop = null;
-    for (const object of this.grounds) (object as unknown as Phaser.GameObjects.Components.Visible).setVisible(dataUrl === null);
+    this.hasPicture = dataUrl !== null;
+    this.showSurroundings();
     if (!dataUrl) return;
     const key = `backdrop-${++this.backdropCount}`;
     this.textures.once(`addtexture-${key}`, () => {
@@ -203,6 +220,87 @@ export class IsoWorldScene extends Phaser.Scene {
       this.fitBackdrop();
     });
     this.textures.addBase64(key, dataUrl);
+  }
+
+  private showSurroundings(): void {
+    const show = (objects: Phaser.GameObjects.GameObject[], visible: boolean): void => {
+      for (const object of objects) (object as unknown as Phaser.GameObjects.Components.Visible).setVisible(visible);
+    };
+    show(this.gardenObjects, !this.hasPicture && this.theme === 'garden');
+    show(this.officeObjects, !this.hasPicture && this.theme === 'office');
+    this.cameras.main.setBackgroundColor(this.theme === 'garden' ? GRASS : CARPET);
+  }
+
+  /**
+   * The rest of the office floor around the team's room: carpet, a walkway, other teams' desks,
+   * plants and pools of ceiling light. Decoration only, from a fixed seed.
+   */
+  private buildOfficeFloor(): void {
+    const floor = this.add.graphics().setDepth(-10);
+    const diamond = (x0: number, y0: number, x1: number, y1: number): Phaser.Math.Vector2[] =>
+      [isoPoint(x0, y0), isoPoint(x1, y0), isoPoint(x1, y1), isoPoint(x0, y1)].map((p) => new Phaser.Math.Vector2(p.x, p.y));
+    floor.fillStyle(CARPET, 1);
+    floor.fillPoints(diamond(-GROUNDS, -GROUNDS, MAP_WIDTH + GROUNDS, MAP_HEIGHT + GROUNDS), true);
+    floor.lineStyle(1, 0x3f4757, 0.45);
+    for (let t = -GROUNDS; t <= MAP_WIDTH + GROUNDS; t += 1) {
+      const a = isoPoint(t, -GROUNDS);
+      const b = isoPoint(t, MAP_HEIGHT + GROUNDS);
+      floor.lineBetween(a.x, a.y, b.x, b.y);
+    }
+    for (let t = -GROUNDS; t <= MAP_HEIGHT + GROUNDS; t += 1) {
+      const a = isoPoint(-GROUNDS, t);
+      const b = isoPoint(MAP_WIDTH + GROUNDS, t);
+      floor.lineBetween(a.x, a.y, b.x, b.y);
+    }
+    // A light walkway around the team's room, and the corridor to the lifts where the street was.
+    floor.fillStyle(0x8f96a3, 1);
+    floor.fillPoints(diamond(-2, -2, MAP_WIDTH + 2, MAP_HEIGHT + 2), true);
+    floor.fillStyle(0x7d8492, 1);
+    floor.fillPoints(diamond(STREET.from, -GROUNDS, STREET.to, MAP_HEIGHT + GROUNDS), true);
+
+    const random = seeded(11);
+    const desk = this.boxTexture('iso_desk', 1.6, 0.8, 14, shade(0xb98a5a));
+    const monitor = this.boxTexture('iso_monitor', 0.5, 0.12, 14, { top: 0x2b2f3a, left: 0x5fa8e8, right: 0x1f232b });
+    const chair = this.boxTexture('iso_chair', 0.5, 0.5, 10, shade(0x3b4252));
+    const pot = this.boxTexture('iso_pot', 0.4, 0.4, 9, shade(0xb5653a));
+    const onCorridor = (tx: number): boolean => tx > STREET.from - 1.5 && tx < STREET.to + 1.5;
+    const nearOffice = (tx: number, ty: number): boolean => tx > -5 && tx < MAP_WIDTH + 4 && ty > -5 && ty < MAP_HEIGHT + 4;
+    // Behind the back walls a piece must stay under them; in front it sorts by screen position.
+    const depthAt = (tx: number, ty: number, y: number): number => (tx < 0 || ty < 0 ? 0.5 : y);
+
+    let pods = 0;
+    while (pods < 70) {
+      const tx = Math.round(-GROUNDS + 3 + random() * (MAP_WIDTH + GROUNDS * 2 - 8));
+      const ty = Math.round(-GROUNDS + 3 + random() * (MAP_HEIGHT + GROUNDS * 2 - 8));
+      if (onCorridor(tx) || onCorridor(tx + 4) || nearOffice(tx, ty) || nearOffice(tx + 4, ty + 3)) continue;
+      pods++;
+      // Two facing pairs of desks with their monitors and chairs.
+      for (const [dx, dy] of [[0, 0], [2, 0], [0, 2], [2, 2]] as const) {
+        const x = tx + dx;
+        const y = ty + dy;
+        const deskImage = this.placeBox(x, y, 1.6, 0.8, desk);
+        deskImage.setDepth(depthAt(x, y, deskImage.depth));
+        const screen = this.placeBox(x + 0.5, y + 0.1, 0.5, 0.12, monitor, 14);
+        screen.setDepth(depthAt(x, y, screen.depth));
+        const seat = this.placeBox(x + 0.55, y + 1.05, 0.5, 0.5, chair);
+        seat.setDepth(depthAt(x, y, seat.depth));
+      }
+    }
+    for (let i = 0; i < 90; i++) {
+      const tx = -GROUNDS + 2 + random() * (MAP_WIDTH + GROUNDS * 2 - 4);
+      const ty = -GROUNDS + 2 + random() * (MAP_HEIGHT + GROUNDS * 2 - 4);
+      if (nearOffice(tx, ty)) continue;
+      const { x, y } = isoPoint(tx, ty);
+      // Pools of ceiling light on the carpet.
+      this.add.ellipse(x, y, 120, 60, 0xfff3d1, 0.07).setDepth(-9);
+      if (i % 3 !== 0 || onCorridor(tx)) continue;
+      const potImage = this.placeBox(tx, ty, 0.4, 0.4, pot);
+      const depth = depthAt(tx, ty, potImage.depth);
+      potImage.setDepth(depth);
+      this.add.circle(x, y - 22, 11, 0x3e9b4f).setDepth(depth + 0.1);
+      this.add.circle(x - 6, y - 16, 8, 0x4cb35e).setDepth(depth + 0.2);
+      this.add.circle(x + 6, y - 15, 8, 0x45a856).setDepth(depth + 0.2);
+    }
   }
 
   /** Makes the backdrop cover everything the camera shows. */
@@ -593,7 +691,6 @@ export class IsoWorldScene extends Phaser.Scene {
       const pad = 16;
       cam.setZoom(Math.min((this.scale.width - pad * 2) / WORLD_W, (this.scale.height - pad * 2) / WORLD_H));
       cam.centerOn(WORLD_W / 2, WORLD_H / 2);
-      cam.setBackgroundColor(GRASS);
       // worldView updates on the next frame; fit the backdrop to it then.
       this.time.delayedCall(0, () => this.fitBackdrop());
     };

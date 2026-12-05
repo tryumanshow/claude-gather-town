@@ -6,6 +6,20 @@ import { launch, makeRepo, openFolder, setUp, stubFolderDialog, tempDir } from '
 
 /** Folders and files: recent folders, a new project folder, and the read-only IDE view. */
 test.describe('workspace', () => {
+  test('the map around the office is an office floor by default, and the garden can be chosen and is remembered', async () => {
+    const first = await launch([{ kind: 'finished', summary: 'ok' }]);
+    await setUp(first.page);
+    await first.page.getByRole('button', { name: /Map/ }).click();
+    await expect(first.page.getByRole('menuitemradio', { name: /Office floor/ })).toHaveAttribute('aria-checked', 'true');
+    await first.page.getByRole('menuitemradio', { name: /Night garden/ }).click();
+    await first.app.close();
+
+    const again = await launch([{ kind: 'finished', summary: 'ok' }], first.userData);
+    await again.page.getByRole('button', { name: /Map/ }).click();
+    await expect(again.page.getByRole('menuitemradio', { name: /Night garden/ })).toHaveAttribute('aria-checked', 'true');
+    await again.app.close();
+  });
+
   test('a picture can replace the drawn grounds behind the office, and stays after a restart', async () => {
     // A 2x2 red PNG.
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64');

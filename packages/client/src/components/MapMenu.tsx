@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { imageFile, loadBackground, publishBackground, saveBackground } from '../ui/background.ts';
+import type { MapTheme } from '../ui/background.ts';
+import { MAP_THEMES, imageFile, loadBackground, publishBackground, publishTheme, saveBackground, savedTheme } from '../ui/background.ts';
 import { button, color } from '../ui/theme.ts';
 
-/** Map menu: put your own picture behind the office, or go back to the drawn grounds. */
+/** Map menu: what surrounds the office (a drawn theme), or your own picture behind it. */
 export function MapMenu() {
   const [open, setOpen] = useState(false);
   const [hasBackground, setHasBackground] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [theme, setTheme] = useState<MapTheme>(savedTheme);
   const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -51,6 +53,23 @@ export function MapMenu() {
       />
       {open && (
         <div role="menu" style={{ position: 'absolute', top: '110%', right: 0, zIndex: 60, minWidth: 220, background: color.panel, border: `1px solid ${color.border}`, borderRadius: 8, padding: 6, boxShadow: '0 8px 24px rgba(0,0,0,0.4)' }}>
+          <div style={{ fontSize: 11, color: color.muted, padding: '4px 8px' }}>Around the office</div>
+          {MAP_THEMES.map((t) => (
+            <button
+              key={t.id}
+              role="menuitemradio"
+              aria-checked={theme === t.id}
+              onClick={() => {
+                setOpen(false);
+                setTheme(t.id);
+                publishTheme(t.id);
+              }}
+              style={item}
+            >
+              {theme === t.id ? '✓ ' : '\u2003'}{t.label}
+            </button>
+          ))}
+          <div style={{ borderTop: `1px solid ${color.border}`, margin: '6px 0' }} />
           <button role="menuitem" onClick={() => { setOpen(false); file.current?.click(); }} style={item}>Upload background…</button>
           {hasBackground && <button role="menuitem" onClick={() => { setOpen(false); void reset(); }} style={item}>Reset background</button>}
         </div>
