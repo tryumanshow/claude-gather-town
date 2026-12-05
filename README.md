@@ -4,6 +4,14 @@ A desktop app that shows a Claude coding agent at work as a team in an isometric
 
 Nothing on screen is simulated. The map and the panels are a projection of the run's recorded event log, so a restart or a replay shows exactly what happened.
 
+![A real run: the lead hands work to Alex and Riley, who edit and test a small TypeScript project while the task board fills in](docs/media/demo.gif)
+
+The clip above is a real run on Claude Haiku 5.5, sped up 3×.
+
+| The office during a run | Read-only IDE view | Replaying a past run |
+|---|---|---|
+| ![Agents in their rooms, speech bubbles, team cards and the task board](docs/media/office.png) | ![The file the agents changed, in the run's worktree](docs/media/ide.png) | ![A past run replayed at 3×](docs/media/replay.png) |
+
 ## The office
 
 - **Research Lab**: agents reading or searching files.
