@@ -15,6 +15,7 @@ export const DEFAULT_BUDGET: Budget = { maxTurns: 30, maxUsd: 2, timeoutMs: 5_00
 export const fakeWorkspaces: Workspaces = {
   prepare: async (_runId, workspacePath) => ({ cwd: workspacePath }),
   finish: async ({ action }) => ({ outcome: action === 'merge' ? 'merged' : 'discarded', detail: '' }),
+  changes: async () => [],
   isInside: (base, path) => {
     const abs = resolve(base, path);
     return abs === base || abs.startsWith(`${base}/`);
@@ -23,14 +24,14 @@ export const fakeWorkspaces: Workspaces = {
 
 export function makeService(
   script: readonly ReplayStep[] | AgentRuntime,
-  overrides: { budget?: Partial<Budget>; permissionTimeoutMs?: number } = {},
+  overrides: { budget?: Partial<Budget>; permissionTimeoutMs?: number; workspaces?: Workspaces } = {},
 ) {
   const store = new SqliteEventStore(':memory:');
   let id = 0;
   const service = new RunService({
     runtime: Array.isArray(script) ? new ReplayRuntime(script) : (script as AgentRuntime),
     store,
-    workspaces: fakeWorkspaces,
+    workspaces: overrides.workspaces ?? fakeWorkspaces,
     clock: { now: () => new Date('2026-12-03T09:00:00.000Z') },
     ids: { next: () => `id-${++id}` },
     policy: DEFAULT_POLICY,

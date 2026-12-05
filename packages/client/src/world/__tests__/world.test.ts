@@ -48,6 +48,19 @@ describe('reduce', () => {
     });
   });
 
+  it("marks every file git says a write run changed, including ones written by shell commands", () => {
+    const state = project(run('r1', [
+      started(),
+      { kind: 'tool_used', agentId: 'lead', toolUseId: 't1', tool: 'Read', summary: 'Read: a', filePath: '/wt/r1/src/a.ts' },
+      { kind: 'files_changed', paths: ['made-by-shell.txt', 'src/a.ts'] },
+    ]));
+    expect(state.runs.r1?.files).toMatchObject({
+      'src/a.ts': { access: 'write' },
+      'made-by-shell.txt': { access: 'write', agentKey: 'r1/lead', seq: 3 },
+    });
+    expect(state.log.at(-1)?.text).toBe('Changed 2 files: made-by-shell.txt, src/a.ts');
+  });
+
   it('ignores duplicates and replays, so a resync cannot double-apply', () => {
     const envelopes = run('r1', story);
     const once = project(envelopes);

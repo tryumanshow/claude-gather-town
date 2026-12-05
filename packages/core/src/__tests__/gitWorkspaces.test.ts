@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -27,6 +27,19 @@ describe('GitWorkspaces', { timeout: 20_000 }, () => {
     expect(git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(runBranch('r1'));
     writeFileSync(join(cwd, 'a.txt'), 'changed by agent\n');
     expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\n');
+  });
+
+  it("lists what a run changed: new, edited and deleted files, committed by the agent or not", async () => {
+    const { repo, workspaces } = makeRepo();
+    const { cwd } = await workspaces.prepare('r-changes', repo, 'write');
+    writeFileSync(join(cwd, 'made-by-shell.txt'), 'hi');
+    writeFileSync(join(cwd, 'a.txt'), 'changed');
+    mkdirSync(join(cwd, 'src'));
+    writeFileSync(join(cwd, 'src', 'committed.ts'), 'x');
+    git(cwd, 'add', 'src/committed.ts');
+    git(cwd, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-q', '-m', 'agent commit');
+    git(cwd, 'mv', 'src/committed.ts', 'src/renamed.ts');
+    expect(await workspaces.changes({ runId: 'r-changes', workspacePath: repo, cwd })).toEqual(['a.txt', 'made-by-shell.txt', 'src/committed.ts', 'src/renamed.ts']);
   });
 
   it('merges the run into the workspace and removes the worktree and branch', async () => {

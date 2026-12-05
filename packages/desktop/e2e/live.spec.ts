@@ -106,6 +106,8 @@ test.describe('live', () => {
       const log = page.getByTestId('run-log');
       await expect(log).toContainText('(team of alex)');
       await expect(log).toContainText('You answered: Hi');
+      // Listed from git, whatever tool wrote it (agents often use a shell command).
+      await expect(page.getByTestId('run-summary')).toContainText('greeting.txt');
       // How the lead splits and tracks the work is the model's call: checked, but not fatal.
       await expect.soft(page.getByTestId('task-board').getByLabel('Done')).toContainText(/greeting/i);
       await expect.soft(page.getByTestId('agent-list')).toContainText('Alex');

@@ -77,6 +77,8 @@ export interface Workspaces {
   prepare(runId: string, workspacePath: string, mode: RunMode): Promise<PreparedWorkspace>;
   /** Merge a write run's changes into the workspace, or throw them away. Removes the worktree unless it conflicts. */
   finish(params: FinishWorkspaceParams): Promise<FinishWorkspaceResult>;
+  /** Files a write run changed (committed or not), relative to its worktree, sorted. */
+  changes(params: Omit<FinishWorkspaceParams, 'action'>): Promise<string[]>;
   /** True when `path` resolves inside `base`, following symlinks. */
   isInside(base: string, path: string): boolean;
 }

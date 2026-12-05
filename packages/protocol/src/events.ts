@@ -63,6 +63,11 @@ export const DomainEvent = z.discriminatedUnion('kind', [
     text: z.string().min(1),
   }),
   z.strictObject({
+    kind: z.literal('files_changed'),
+    /** Every file a write run changed, by any tool (shell commands included), relative to its worktree. */
+    paths: z.array(z.string()),
+  }),
+  z.strictObject({
     kind: z.literal('board_task'),
     agentId: AgentId,
     /** The id Claude Code gave the task in its task list. */

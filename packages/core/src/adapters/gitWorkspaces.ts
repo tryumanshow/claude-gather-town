@@ -11,9 +11,27 @@ const run = promisify(execFile);
 /** Commits made by the app carry this identity so they never depend on the user's git config. */
 const AUTHOR = ['-c', 'user.name=Claude Gather Town', '-c', 'user.email=gather-town@localhost'];
 
-async function git(cwd: string, args: string[]): Promise<string> {
+/** Paths in `git status --porcelain=v1 -z` output; a rename or copy lists its new path, then its old one. */
+function porcelainPaths(output: string): string[] {
+  const fields = output.split('\0');
+  const paths: string[] = [];
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i]!;
+    if (field.length < 4) continue;
+    paths.push(field.slice(3));
+    if (field[0] === 'R' || field[0] === 'C') paths.push(fields[++i] ?? '');
+  }
+  return paths;
+}
+
+/** stdout as git wrote it; porcelain formats need their leading spaces. */
+async function gitRaw(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await run('git', args, { cwd, maxBuffer: 16 * 1024 * 1024 });
-  return stdout.trim();
+  return stdout;
+}
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  return (await gitRaw(cwd, args)).trim();
 }
 
 async function gitOk(cwd: string, args: string[]): Promise<boolean> {
@@ -90,6 +108,13 @@ export class GitWorkspaces implements Workspaces {
     }
     await this.remove(workspacePath, cwd, runId);
     return { outcome: 'merged', detail: `Merged ${ahead} commit(s) from ${branch}.` };
+  }
+
+  async changes({ runId, workspacePath, cwd }: Omit<FinishWorkspaceParams, 'action'>): Promise<string[]> {
+    // Commits the agent made on the run branch, then whatever is still uncommitted (new files too).
+    const committed = (await gitRaw(workspacePath, ['diff', '--name-only', '-z', `HEAD...${runBranch(runId)}`])).split('\0');
+    const pending = porcelainPaths(await gitRaw(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all']));
+    return [...new Set([...committed, ...pending].filter(Boolean))].sort();
   }
 
   private async remove(workspacePath: string, cwd: string, runId: string): Promise<void> {

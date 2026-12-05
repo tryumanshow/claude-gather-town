@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentRuntime, RuntimeEvent } from '../ports.js';
-import { WORKSPACE, kinds, makeService, nextEvent } from './helpers.js';
+import type { Workspaces } from '../ports.js';
+import { WORKSPACE, fakeWorkspaces, kinds, makeService, nextEvent } from './helpers.js';
 
 const QUESTION = { question: 'Which colour?', header: 'Colour', options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }], multiSelect: false };
 const start = { prompt: 'fix the failing test', mode: 'write' as const, workspacePath: WORKSPACE };
@@ -154,6 +155,19 @@ describe('RunService — golden path', () => {
     await done;
     expect(answer).toBeNull();
     expect(store.read(runId, 0).map((e) => e.event)).toContainEqual(expect.objectContaining({ kind: 'question_answered', answeredBy: 'timeout' }));
+  });
+
+  it("records what a write run changed before it completes, whatever tools wrote it", async () => {
+    const workspaces: Workspaces = { ...fakeWorkspaces, changes: async () => ['made-by-shell.txt'] };
+    const { service, store } = makeService([{ kind: 'finished', summary: 'ok' }], { workspaces });
+    const { runId, done } = await service.start(start);
+    await done;
+    expect(kinds(store.read(runId, 0)).slice(-2)).toEqual(['files_changed', 'run_completed']);
+    expect(store.read(runId, 0).at(-2)?.event).toEqual({ kind: 'files_changed', paths: ['made-by-shell.txt'] });
+    const read = makeService([{ kind: 'finished', summary: 'ok' }], { workspaces });
+    const readRun = await read.service.start({ ...start, mode: 'read' });
+    await readRun.done;
+    expect(kinds(read.store.read(readRun.runId, 0))).not.toContain('files_changed');
   });
 
   it('pushes every recorded event to listeners in order', async () => {

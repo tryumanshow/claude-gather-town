@@ -156,6 +156,13 @@ function boardText(event: DomainEvent & { kind: 'board_task' }, board: readonly 
   return `${verb}: ${subject}`;
 }
 
+/** "Changed 3 files: a, b, c", listing at most eight. */
+function changedText(paths: readonly string[]): string {
+  const noun = paths.length === 1 ? 'file' : 'files';
+  const listed = paths.slice(0, 8).join(', ');
+  return `Changed ${paths.length} ${noun}: ${listed}${paths.length > 8 ? ', …' : ''}`;
+}
+
 function answerText(event: DomainEvent & { kind: 'question_answered' }): string {
   const answers = Object.values(event.answers);
   if (event.answeredBy !== 'user') return `Question closed unanswered (${event.answeredBy})`;
@@ -178,6 +185,7 @@ function logText(event: DomainEvent, before: WorldState, runId: string): string 
     case 'session_opened': return 'Conversation saved; the next prompt can continue it.';
     case 'user_message': return event.text;
     case 'board_task': return boardText(event, before.runs[runId]?.board ?? []);
+    case 'files_changed': return changedText(event.paths);
     case 'question_asked': return `Asks: ${event.questions.map((q) => q.question).join(' / ')}`;
     case 'question_answered': return answerText(event);
     case 'workspace_resolved': return `${event.action} → ${event.outcome}. ${event.detail}`.trim();
@@ -287,6 +295,13 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
     }
     case 'subagent_completed':
       return setAgent(state, key!, { status: event.status === 'completed' ? 'done' : event.status, activity: 'idle', endedSeq: seq });
+    case 'files_changed': {
+      const current = state.runs[runId];
+      if (!current) return state;
+      const files = { ...current.files };
+      for (const path of event.paths) files[path] = { access: 'write', agentKey: agentKey(runId, LEAD), seq };
+      return setRun(state, runId, { files });
+    }
     case 'board_task':
       return setRun(state, runId, { board: moveTask(state.runs[runId]?.board ?? [], event, key!) });
     case 'question_asked':

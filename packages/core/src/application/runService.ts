@@ -80,6 +80,16 @@ export class RunService {
     return this.active.has(runId);
   }
 
+  /** Records what a write run changed, from git, so files written by shell commands count too. Best effort. */
+  private async recordChanges(runId: string, workspacePath: string, cwd: string): Promise<void> {
+    try {
+      const paths = await this.deps.workspaces.changes({ runId, workspacePath, cwd });
+      if (paths.length > 0) this.record(runId, { kind: 'files_changed', paths });
+    } catch {
+      // The run's result does not depend on this list.
+    }
+  }
+
   /** The last Claude Code session a run opened, if any. */
   private sessionOf(runId: string): string | undefined {
     let session: string | undefined;
@@ -244,6 +254,7 @@ export class RunService {
       this.closePendingPrompts(runId);
     }
 
+    if (input.mode === 'write') await this.recordChanges(runId, input.workspacePath, cwd);
     const failure = currentFailure();
     if (failure) {
       this.record(runId, { kind: 'run_failed', reason: failure.reason, message: failure.message });
