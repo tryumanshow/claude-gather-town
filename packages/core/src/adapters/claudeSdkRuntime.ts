@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
+import type { HookCallback, Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ModelAuth } from '@theater/protocol';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentRunParams, AgentRuntime, RuntimeEvent } from '../ports.js';
@@ -57,10 +58,25 @@ export function buildRuntimeEnv(config: ClaudeSdkRuntimeConfig, host: NodeJS.Pro
 }
 
 /** AgentRuntime backed by the Claude Agent SDK. Every tool use, in the lead or a subagent, passes the gate. */
+/**
+ * The prompt, then each message the user sends during the run, as Claude Code user turns. Each gets
+ * an id, kept in `unanswered` until a reply names it (`user_message_uuid`).
+ */
+async function* userTurns(prompt: string, messages: AsyncIterable<string> | undefined, unanswered: Set<string>): AsyncIterable<SDKUserMessage> {
+  const turn = (text: string): SDKUserMessage => {
+    const uuid = randomUUID();
+    unanswered.add(uuid);
+    return { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: '', uuid };
+  };
+  yield turn(prompt);
+  if (!messages) return;
+  for await (const text of messages) yield turn(text);
+}
+
 export class ClaudeSdkRuntime implements AgentRuntime {
   constructor(private readonly config: ClaudeSdkRuntimeConfig) {}
 
-  async *run({ prompt, cwd, maxTurns, maxUsd, model, resume, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
+  async *run({ prompt, cwd, maxTurns, maxUsd, model, resume, messages, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
     // Claude Code reports paths under the resolved cwd (on macOS /var is /private/var).
     const mapper = new SdkEventMapper([cwd, realpathSync(cwd)]);
     const controller = new AbortController();
@@ -109,9 +125,18 @@ export class ClaudeSdkRuntime implements AgentRuntime {
     };
 
     try {
-      for await (const message of query({ prompt, options })) {
+      // A result ends the run only once every message the user sent has had its reply: a message
+      // sent during a turn may be folded into it or start another turn of its own.
+      const unanswered = new Set<string>();
+      for await (const message of query({ prompt: userTurns(prompt, messages, unanswered), options })) {
         if (signal.aborted) return;
-        yield* mapper.map(message);
+        const answers = (message as { user_message_uuid?: string }).user_message_uuid;
+        if (message.type === 'assistant' && message.parent_tool_use_id === null && answers) unanswered.delete(answers);
+        for (const event of mapper.map(message)) {
+          if (event.kind === 'finished' && unanswered.size > 0) continue;
+          yield event;
+          if (event.kind === 'finished') return;
+        }
       }
     } finally {
       signal.removeEventListener('abort', onAbort);

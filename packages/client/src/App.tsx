@@ -211,10 +211,15 @@ export default function App() {
         history={history}
         continuing={continueRunId ? (world.runs[continueRunId]?.prompt ?? null) : null}
         onNewSession={() => setFreshSession(true)}
-        disabled={!workspace || busy}
-        disabledReason={!workspace ? 'Pick a workspace first' : 'A run is in progress'}
+        disabled={!workspace}
+        disabledReason="Pick a workspace first"
+        running={busy}
         onSubmit={(text: string, mode: RunMode, model: Model) => {
           if (!workspace) return;
+          if (busy && run) {
+            void send({ kind: 'send_message', runId: run.runId, text });
+            return;
+          }
           setFreshSession(false);
           void send({ kind: 'start_run', prompt: text, mode, workspacePath: workspace, model, ...(continueRunId ? { continueRunId } : {}) });
         }}

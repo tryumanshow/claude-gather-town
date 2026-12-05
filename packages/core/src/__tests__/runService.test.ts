@@ -68,6 +68,30 @@ describe('RunService — golden path', () => {
     expect(store.read(second.runId, 0)[0]?.event).not.toHaveProperty('continuesRunId');
   });
 
+  it('passes a message sent during a run to the runtime, and records it', async () => {
+    const received: string[] = [];
+    let release!: () => void;
+    const gotMessage = new Promise<void>((resolve) => { release = resolve; });
+    const runtime: AgentRuntime = {
+      async *run(params): AsyncIterable<RuntimeEvent> {
+        for await (const text of params.messages!) {
+          received.push(text);
+          release();
+          break;
+        }
+        yield { kind: 'finished', summary: 'ok' };
+      },
+    };
+    const { service, store } = makeService(runtime);
+    const { runId, done } = await service.start(start);
+    expect(service.message(runId, 'also update the docs')).toBe(true);
+    await gotMessage;
+    await done;
+    expect(received).toEqual(['also update the docs']);
+    expect(store.read(runId, 0).map((e) => e.event)).toContainEqual({ kind: 'user_message', text: 'also update the docs' });
+    expect(service.message(runId, 'too late')).toBe(false);
+  });
+
   it('pushes every recorded event to listeners in order', async () => {
     const { service, store, seen } = makeService([{ kind: 'finished', summary: 'ok' }]);
     const { runId, done } = await service.start(start);

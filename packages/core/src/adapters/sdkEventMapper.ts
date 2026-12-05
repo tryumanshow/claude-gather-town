@@ -46,6 +46,8 @@ export class SdkEventMapper {
   /** Delegation calls seen, and the subagents already reported finished, so each ends exactly once. */
   private readonly spawned = new Set<string>();
   private readonly finished = new Set<string>();
+  /** Subagents whose task started; they end with the task's notification. */
+  private readonly tasks = new Set<string>();
 
   agentForTask(taskId: string | undefined): string {
     return (taskId && this.taskToAgent.get(taskId)) || LEAD_AGENT_ID;
@@ -100,9 +102,12 @@ export class SdkEventMapper {
           isError: block.is_error === true,
           preview: clip(resultText(block.content).trim()),
         });
-        // The delegation call returned: the subagent is done, or it never started (invalid input, denied).
+        // The delegation call returned. An error means it never started (invalid input, denied). Once
+        // its task started, only the task's own notification ends it: a background subagent's call
+        // returns at once while it keeps working.
         if (this.spawned.has(block.tool_use_id)) {
-          events.push(...this.finish(block.tool_use_id, block.is_error === true ? 'failed' : 'completed'));
+          if (block.is_error === true) events.push(...this.finish(block.tool_use_id, 'failed'));
+          else if (!this.tasks.has(block.tool_use_id)) events.push(...this.finish(block.tool_use_id, 'completed'));
         }
       }
     }
@@ -114,6 +119,7 @@ export class SdkEventMapper {
     if (m.subtype === 'init' && m.session_id) return [{ kind: 'session_opened', sessionId: m.session_id }];
     if (m.subtype === 'task_started' && m.task_id && m.tool_use_id) {
       this.taskToAgent.set(m.task_id, m.tool_use_id);
+      this.tasks.add(m.tool_use_id);
     }
     if (m.subtype === 'task_notification' && m.tool_use_id) {
       const status = m.status === 'completed' || m.status === 'failed' || m.status === 'stopped' ? m.status : 'failed';
@@ -130,9 +136,15 @@ export class SdkEventMapper {
 
   private mapResult(message: SDKMessage & { type: 'result' }): RuntimeEvent[] {
     const usage: RuntimeEvent = { kind: 'usage_updated', turns: message.num_turns, costUsd: message.total_cost_usd };
-    // An API error (unknown model, bad request) comes back as subtype 'success' with is_error set.
-    if (message.subtype === 'success' && message.is_error) throw new Error(message.result.trim() || 'The agent stopped with an API error.');
-    if (message.subtype === 'success') return [usage, { kind: 'finished', summary: message.result.trim() }];
+    if (message.subtype === 'success') {
+      // An API error (unknown model, bad request) comes back as subtype 'success' with is_error set.
+      if (message.is_error) throw new Error(message.result.trim() || 'The agent stopped with an API error.');
+      // More turns follow when messages sent during the run are queued, or when a subagent is still
+      // at work in the background (its notification starts the next turn): this is not the end yet.
+      const moreTurns = (message.queued_turn_count ?? 0) > 0 || [...this.spawned].some((id) => !this.finished.has(id));
+      if (moreTurns) return [usage];
+      return [usage, { kind: 'finished', summary: message.result.trim() }];
+    }
     if (message.subtype === 'error_max_turns' || message.subtype === 'error_max_budget_usd') {
       throw new RuntimeLimitError(`The agent hit its ${message.subtype === 'error_max_turns' ? 'turn' : 'cost'} limit.`);
     }

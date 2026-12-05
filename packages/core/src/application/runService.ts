@@ -2,6 +2,7 @@ import type { Budget, DomainEvent, EventEnvelope, Model, PermissionDecision, Run
 import { TERMINAL_EVENT_KINDS } from '@theater/protocol';
 import type { PolicyRule } from '../domain/permissionPolicy.js';
 import { evaluatePolicy } from '../domain/permissionPolicy.js';
+import { Inbox } from './inbox.js';
 import { summarizeTool } from '../domain/toolSummary.js';
 import type { AgentRuntime, Clock, EventStore, IdGenerator, ToolGate, Workspaces } from '../ports.js';
 import { RuntimeLimitError } from '../ports.js';
@@ -36,6 +37,8 @@ interface ActiveRun {
   controller: AbortController;
   /** First failure wins; later ones are ignored. */
   fail: (failure: Failure) => void;
+  /** Messages the user sends while the run is going. */
+  inbox: Inbox;
 }
 
 interface PendingPrompt {
@@ -105,10 +108,20 @@ export class RunService {
       // A runtime blocked on a prompt would otherwise never observe the abort.
       this.closePendingPrompts(runId);
     };
-    this.active.set(runId, { controller, fail });
+    const inbox = new Inbox();
+    this.active.set(runId, { controller, fail, inbox });
 
-    const done = this.execute(runId, input, cwd, resume, controller.signal, fail, () => failure);
+    const done = this.execute(runId, input, cwd, resume, inbox, controller.signal, fail, () => failure);
     return { runId, done };
+  }
+
+  /** Passes a message to a running run's lead and records it. False when the run is not active. */
+  message(runId: string, text: string): boolean {
+    const run = this.active.get(runId);
+    if (!run) return false;
+    this.record(runId, { kind: 'user_message', text });
+    run.inbox.push(text);
+    return true;
   }
 
   /** Returns false when the run is not active (unknown or already finished). */
@@ -175,6 +188,7 @@ export class RunService {
     input: StartRunInput,
     cwd: string,
     resume: string | undefined,
+    inbox: Inbox,
     signal: AbortSignal,
     fail: (f: Failure) => void,
     currentFailure: () => Failure | null,
@@ -188,7 +202,7 @@ export class RunService {
 
     try {
       const gate = this.makeGate(runId, input.mode, cwd, signal);
-      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, model: input.model, resume, gate, signal };
+      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, model: input.model, resume, messages: inbox, gate, signal };
       for await (const event of runtime.run(params)) {
         if (currentFailure()) break;
         if (event.kind === 'finished') {
@@ -210,6 +224,7 @@ export class RunService {
       fail({ reason: err instanceof RuntimeLimitError ? 'budget' : 'error', message });
     } finally {
       clearTimeout(timer);
+      inbox.close();
       this.active.delete(runId);
       this.closePendingPrompts(runId);
     }

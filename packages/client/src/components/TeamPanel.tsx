@@ -3,7 +3,7 @@ import { assignPersonas } from '../world/sceneModel.ts';
 import { color } from '../ui/theme.ts';
 
 const ACTIVITY_LABEL: Record<AgentView['activity'], string> = {
-  thinking: '🤔 Thinking', talking: '💬 Talking', researching: '🔍 Reading', coding: '💻 Editing',
+  thinking: '🤔 Thinking', talking: '💬 Talking', replying: '💬 Answering you', researching: '🔍 Reading', coding: '💻 Editing',
   running: '⚙️ Running', delegating: '📋 Delegating', waiting: '✋ Waiting for you', idle: '💤 Idle',
 };
 const STATUS_LABEL = { done: '✅ Done', failed: '❌ Failed', stopped: '⏹ Stopped' } as const;

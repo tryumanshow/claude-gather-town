@@ -45,6 +45,10 @@ export class CommandHandler {
         const { runId } = await this.runs.start(command);
         return { ok: true, runId };
       }
+      case 'send_message':
+        return this.runs.message(command.runId, command.text)
+          ? { ok: true, runId: command.runId }
+          : { ok: false, error: `Run ${command.runId} is not running.` };
       case 'cancel_run':
         return this.runs.cancel(command.runId)
           ? { ok: true, runId: command.runId }

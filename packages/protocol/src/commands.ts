@@ -13,6 +13,12 @@ export const Command = z.discriminatedUnion('kind', [
     continueRunId: z.string().min(1).optional(),
   }),
   z.strictObject({
+    kind: z.literal('send_message'),
+    runId: z.string().min(1),
+    /** Passed to the lead between its steps. */
+    text: z.string().min(1),
+  }),
+  z.strictObject({
     kind: z.literal('cancel_run'),
     runId: z.string().min(1),
   }),

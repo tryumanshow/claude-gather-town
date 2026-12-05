@@ -40,6 +40,7 @@ const ZONE_FOR_ACTIVITY: Partial<Record<Activity, ZoneName>> = {
   coding: 'code-workshop',
   running: 'tool-forge',
   waiting: 'message-center',
+  replying: 'message-center',
   delegating: 'planning',
 };
 
@@ -48,7 +49,8 @@ function sceneState(agent: AgentView): SceneState {
   if (agent.status === 'failed') return 'failed';
   if (agent.status === 'stopped') return 'idle';
   switch (agent.activity) {
-    case 'talking': return 'communicating';
+    case 'talking':
+    case 'replying': return 'communicating';
     case 'waiting': return 'waiting';
     case 'researching':
     case 'coding':
@@ -213,7 +215,10 @@ export function sceneExtras(state: WorldState): { mail: SceneMail[]; youSay: { k
     }
   }
   mail.sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
-  return { mail, youSay: { key: run.runId, text: run.prompt } };
+  const youSay = run.lastUserMessage
+    ? { key: `${run.runId}/${run.lastUserMessage.seq}`, text: run.lastUserMessage.text }
+    : { key: run.runId, text: run.prompt };
+  return { mail, youSay };
 }
 
 /** Everything the game scene draws. `live` is false while past runs load, so they appear without their effects. */

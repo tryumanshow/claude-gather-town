@@ -52,6 +52,21 @@ describe('SdkEventMapper', () => {
     expect(mapper.map(toolResult('read-1', true)).filter((e) => e.kind === 'subagent_completed')).toEqual([]);
   });
 
+  it('keeps a background subagent working until its task ends, and the run open until then', () => {
+    const mapper = new SdkEventMapper();
+    const toolResult = (id: string) =>
+      msg({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: false, content: 'Running in the background.' }] } });
+    mapper.map(assistant([{ type: 'tool_use', id: 'bg', name: 'Agent', input: { description: 'd', prompt: 'x', run_in_background: true } }]));
+    mapper.map(msg({ type: 'system', subtype: 'task_started', task_id: 'task-1', tool_use_id: 'bg', description: 'd' }));
+    // The call returns at once, but the subagent is still at work.
+    expect(mapper.map(toolResult('bg')).filter((e) => e.kind === 'subagent_completed')).toEqual([]);
+    expect(mapper.map(result({ subtype: 'success', result: 'It is running in the background.' }))).toEqual([{ kind: 'usage_updated', turns: 3, costUsd: 0.12 }]);
+    expect(mapper.map(msg({ type: 'system', subtype: 'task_notification', tool_use_id: 'bg', status: 'completed' }))).toEqual([
+      { kind: 'subagent_completed', agentId: 'bg', status: 'completed' },
+    ]);
+    expect(mapper.map(result({ subtype: 'success', result: 'pelican' }))).toContainEqual({ kind: 'finished', summary: 'pelican' });
+  });
+
   it('resolves hook calls from a subagent through its task id', () => {
     const mapper = new SdkEventMapper();
     mapper.map(msg({ type: 'system', subtype: 'task_started', task_id: 'task-9', tool_use_id: 'agent-1', description: 'x' }));
@@ -83,6 +98,12 @@ describe('SdkEventMapper', () => {
 
   it("records the Claude Code session id from the init message, so a later run can resume it", () => {
     expect(new SdkEventMapper().map(msg({ type: 'system', subtype: 'init', session_id: 'abc-123' }))).toEqual([{ kind: 'session_opened', sessionId: 'abc-123' }]);
+  });
+
+  it('does not finish on a result while messages sent during the run are still queued', () => {
+    expect(new SdkEventMapper().map(result({ subtype: 'success', result: 'first answer', queued_turn_count: 1 }))).toEqual([
+      { kind: 'usage_updated', turns: 3, costUsd: 0.12 },
+    ]);
   });
 
   it('ends a successful result with usage and the final summary', () => {

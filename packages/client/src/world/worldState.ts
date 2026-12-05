@@ -6,7 +6,8 @@ import type { Budget, DomainEvent, EventEnvelope, Model, RunFailureReason, RunMo
  * duplicates or replays add (events at or below a run's last seq are ignored).
  */
 
-export type Activity = 'thinking' | 'talking' | 'researching' | 'coding' | 'running' | 'delegating' | 'waiting' | 'idle';
+/** `replying`: the lead answering a message the user sent during the run. */
+export type Activity = 'thinking' | 'talking' | 'replying' | 'researching' | 'coding' | 'running' | 'delegating' | 'waiting' | 'idle';
 export type AgentStatus = 'active' | 'done' | 'failed' | 'stopped';
 
 export interface AgentView {
@@ -45,6 +46,10 @@ export interface RunView {
   continuesRunId: string | null;
   /** Whether Claude Code saved this run's conversation, so a later run can continue it. */
   sessionSaved: boolean;
+  /** The user's latest message during the run. */
+  lastUserMessage: { seq: number; text: string } | null;
+  /** Set by a user message until the lead's next message, its reply. */
+  awaitingReply: boolean;
   /** Directory the agent runs in. */
   cwd: string;
   /** Files the run's agents touched, keyed by path relative to `cwd` when inside it. */
@@ -129,6 +134,7 @@ function logText(event: DomainEvent): string {
     case 'permission_decided': return `${event.decision === 'allow' ? 'Allowed' : 'Denied'} by ${event.decidedBy}${event.ruleId ? ` (${event.ruleId})` : ''}`;
     case 'usage_updated': return `${event.turns} turns, $${event.costUsd.toFixed(4)}`;
     case 'session_opened': return 'Conversation saved; the next prompt can continue it.';
+    case 'user_message': return event.text;
     case 'workspace_resolved': return `${event.action} → ${event.outcome}. ${event.detail}`.trim();
     case 'run_completed': return event.summary;
     case 'run_failed': return `${event.reason}: ${event.message}`;
@@ -189,15 +195,20 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
         runs: {
           ...state.runs,
           [runId]: {
-            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget, model: event.model ?? null, continuesRunId: event.continuesRunId ?? null, sessionSaved: false, cwd: event.cwd, files: {},
+            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget, model: event.model ?? null, continuesRunId: event.continuesRunId ?? null, sessionSaved: false, lastUserMessage: null, awaitingReply: false, cwd: event.cwd, files: {},
             startedAt: at, status: 'running', summary: null, failure: null, usage: { turns: 0, costUsd: 0 }, resolution: null,
           },
         },
       };
       return addAgent(next, { key: agentKey(runId, LEAD), runId, agentId: LEAD, parentKey: null, personaId: null, label: 'Lead', status: 'active', activity: 'thinking', spawnedSeq: seq });
     }
-    case 'agent_message':
-      return setAgent(state, key!, { lastMessage: { seq, text: event.text }, activity: 'talking' });
+    case 'user_message':
+      return setRun(state, runId, { lastUserMessage: { seq, text: event.text }, awaitingReply: true });
+    case 'agent_message': {
+      const replying = state.agents[key!]?.parentKey === null && state.runs[runId]?.awaitingReply === true;
+      const next = replying ? setRun(state, runId, { awaitingReply: false }) : state;
+      return setAgent(next, key!, { lastMessage: { seq, text: event.text }, activity: replying ? 'replying' : 'talking' });
+    }
     case 'tool_used': {
       const touched = recordFile(state, runId, key!, seq, event.tool, event.filePath);
       return setAgent(touched, key!, {

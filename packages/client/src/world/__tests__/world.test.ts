@@ -194,6 +194,21 @@ describe('sceneModel: the original choreography, from real events', () => {
   });
 });
 
+describe('talking to the lead during a run', () => {
+  it('logs your message, says it over your character, and walks the lead to your desk with its reply', () => {
+    const events: DomainEvent[] = [started(), { kind: 'user_message', text: 'also the docs' }];
+    const asked = project(run('r1', events));
+    expect(asked.log.at(-1)).toMatchObject({ kind: 'user_message', text: 'also the docs', agentKey: null });
+    expect(sceneExtras(asked).youSay).toEqual({ key: 'r1/2', text: 'also the docs' });
+
+    const replied = project(run('r1', [...events, { kind: 'agent_message', agentId: 'lead', text: 'Sure, docs too.' }]));
+    expect(sceneModel(replied).find((a) => a.key === 'r1/lead')).toMatchObject({ zone: 'message-center', state: 'communicating' });
+
+    const backToWork = project(run('r1', [...events, { kind: 'agent_message', agentId: 'lead', text: 'Sure.' }, { kind: 'tool_used', agentId: 'lead', toolUseId: 't', tool: 'Read', summary: 'Read: a', filePath: 'a' }]));
+    expect(sceneModel(backToWork).find((a) => a.key === 'r1/lead')).toMatchObject({ zone: 'research-lab' });
+  });
+});
+
 describe('zoneSlot', () => {
   it("uses the room's own standing spots in order, and never leaves the room", () => {
     // code-workshop's first spot is tile (2, 11), in front of a hot desk (32 px tiles).

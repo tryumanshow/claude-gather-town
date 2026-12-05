@@ -112,4 +112,17 @@ describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
     expect(events[0]).toMatchObject({ kind: 'run_started', continuesRunId: first.runId });
     expect(events.at(-1)).toMatchObject({ kind: 'run_completed', summary: expect.stringMatching(/heron/i) });
   });
+
+  it('hands a message sent during the run to the lead', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gather-message-'));
+    const repo = join(root, 'repo');
+    execFileSync('git', ['init', '-q', repo]);
+    const { service, store } = smokeService(root, { maxTurns: 4, maxUsd: 0.25, timeoutMs: 90_000 });
+    const { runId, done } = await service.start({ prompt: 'Reply with the word OK.', mode: 'read', workspacePath: repo, model: 'claude-haiku-5-5' });
+    expect(service.message(runId, 'Also: end your final reply with the word zebra.')).toBe(true);
+    await done;
+    const events = store.read(runId, 0).map((e) => e.event);
+    expect(events).toContainEqual({ kind: 'user_message', text: 'Also: end your final reply with the word zebra.' });
+    expect(events.at(-1)).toMatchObject({ kind: 'run_completed', summary: expect.stringMatching(/zebra/i) });
+  });
 });

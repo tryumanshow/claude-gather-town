@@ -10,6 +10,7 @@ interface Props {
 
 const KIND_COLOR: Partial<Record<LogEntry['kind'], string>> = {
   agent_message: color.text,
+  user_message: '#f9d65c',
   tool_used: '#4a90d9',
   tool_result: color.muted,
   permission_requested: color.warn,
@@ -49,6 +50,7 @@ export function RunLog({ world, runId }: Props) {
           <div key={`${e.runId}:${e.seq}`} style={{ marginBottom: 6, color: KIND_COLOR[e.kind] ?? color.muted, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
             <span style={{ color: color.muted }}>{e.at.slice(11, 19)} </span>
             {agent && <strong>{agent.label}: </strong>}
+            {e.kind === 'user_message' && <strong>You: </strong>}
             {e.text}
           </div>
         );

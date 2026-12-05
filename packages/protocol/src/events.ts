@@ -46,6 +46,11 @@ export const DomainEvent = z.discriminatedUnion('kind', [
     continuesRunId: z.string().optional(),
   }),
   z.strictObject({
+    kind: z.literal('user_message'),
+    /** What the user told the lead while the run was going. */
+    text: z.string().min(1),
+  }),
+  z.strictObject({
     kind: z.literal('session_opened'),
     /** Claude Code session id; a later run resumes it to continue the conversation. */
     sessionId: z.string().min(1),

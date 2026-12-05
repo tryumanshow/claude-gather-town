@@ -42,6 +42,7 @@ export const MainToHost = z.discriminatedUnion('type', [
     }),
   }),
   z.strictObject({ type: z.literal('gate_reply'), id: z.number().int(), decision: PermissionDecision }),
+  z.strictObject({ type: z.literal('message'), text: z.string().min(1) }),
   z.strictObject({ type: z.literal('abort') }),
 ]);
 export type MainToHost = z.infer<typeof MainToHost>;

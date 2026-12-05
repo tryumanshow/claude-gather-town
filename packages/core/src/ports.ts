@@ -23,6 +23,8 @@ export interface AgentRunParams {
   model?: string;
   /** Session to resume, continuing an earlier run's conversation. */
   resume?: string;
+  /** Messages the user sends while the run is going, in order; ends with the run. */
+  messages?: AsyncIterable<string>;
   gate: ToolGate;
   signal: AbortSignal;
 }

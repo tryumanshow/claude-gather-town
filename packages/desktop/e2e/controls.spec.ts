@@ -16,6 +16,25 @@ async function ready(): Promise<Awaited<ReturnType<typeof launch>>> {
 }
 
 test.describe('controls', () => {
+  test('during a run the prompt box messages the lead, and the message is logged', async () => {
+    const { app, page } = await launch([{ kind: 'agent_message', agentId: 'lead', text: 'Working on it.' }, { kind: 'hang' }]);
+    await setUp(page);
+    await stubFolderDialog(app, makeRepo());
+    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    const prompt = page.getByLabel('Prompt');
+    await prompt.fill('start something');
+    await prompt.press('Enter');
+    await expect(page.getByTestId('run-status')).toHaveText('running');
+    await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+
+    await prompt.fill('also update the docs');
+    await prompt.press('Enter');
+    await expect(page.getByTestId('run-log')).toContainText('You: also update the docs');
+    await expect(page.getByTestId('run-status')).toHaveText('running');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await app.close();
+  });
+
   test('a follow-up prompt continues the conversation until New session', async () => {
     const { app, page } = await launch([{ kind: 'session_opened', sessionId: 'session-1' }, { kind: 'finished', summary: 'Done.' }]);
     await setUp(page);

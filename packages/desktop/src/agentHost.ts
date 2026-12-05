@@ -4,7 +4,7 @@
  */
 import { dirname, join, sep } from 'node:path';
 import type { AgentRuntime, ReplayStep } from '@theater/core';
-import { ClaudeSdkRuntime, ReplayRuntime, RuntimeLimitError } from '@theater/core';
+import { ClaudeSdkRuntime, Inbox, ReplayRuntime, RuntimeLimitError } from '@theater/core';
 import type { PermissionDecision } from '@theater/protocol';
 import type { HostToMain } from './hostProtocol.js';
 import { MainToHost } from './hostProtocol.js';
@@ -24,6 +24,8 @@ const controller = new AbortController();
 const gateReplies = new Map<number, (d: PermissionDecision) => void>();
 let nextGateId = 0;
 let started = false;
+/** Messages from the user during the run, handed to the runtime in order. */
+const inbox = new Inbox();
 
 function send(message: HostToMain): void {
   port.postMessage(message);
@@ -48,7 +50,7 @@ async function runOnce(message: MainToHost & { type: 'start' }): Promise<void> {
     });
 
   try {
-    for await (const event of runtime.run({ ...params, gate, signal: controller.signal })) {
+    for await (const event of runtime.run({ ...params, messages: inbox, gate, signal: controller.signal })) {
       send({ type: 'event', event });
     }
     send({ type: 'done' });
@@ -74,7 +76,11 @@ port.on('message', ({ data }) => {
       gateReplies.get(message.id)?.(message.decision);
       gateReplies.delete(message.id);
       return;
+    case 'message':
+      inbox.push(message.text);
+      return;
     case 'abort':
+      inbox.close();
       controller.abort();
       for (const resolve of gateReplies.values()) resolve('deny');
       gateReplies.clear();

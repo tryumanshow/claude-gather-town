@@ -60,6 +60,11 @@ describe('parseCommandEnvelope', () => {
     expect(r.ok).toBe(true);
   });
 
+  it('accepts a message to a running run, and rejects an empty one', () => {
+    expect(parseCommandEnvelope({ commandId: id, command: { kind: 'send_message', runId: 'r', text: 'and the docs' } }).ok).toBe(true);
+    expect(parseCommandEnvelope({ commandId: id, command: { kind: 'send_message', runId: 'r', text: '' } }).ok).toBe(false);
+  });
+
   it('rejects a command without a uuid commandId', () => {
     expect(parseCommandEnvelope({ commandId: 'abc', command: { kind: 'cancel_run', runId: 'r' } }).ok).toBe(false);
   });

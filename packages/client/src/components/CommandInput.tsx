@@ -15,10 +15,30 @@ interface Props {
   /** The prompt of the run the next one continues, or null for a new conversation. */
   continuing: string | null;
   onNewSession: () => void;
+  /** A run is going: what you type goes to its lead as a message instead of starting a run. */
+  running: boolean;
   onSubmit: (prompt: string, mode: RunMode, model: Model) => void;
 }
 
 const MODEL_KEY = 'gather.model';
+
+/** What the next prompt does: message the running lead, continue the last conversation, or start a new one. */
+function SessionLine({ running, continuing, onNewSession }: { running: boolean; continuing: string | null; onNewSession: () => void }) {
+  if (running) return <span>💬 The run is going: what you send now goes to the lead, who reads it between steps.</span>;
+  if (!continuing) return <span>New conversation</span>;
+  return (
+    <>
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>⟲ Continues the conversation from “{continuing}”</span>
+      <button type="button" onClick={onNewSession} style={{ ...button(color.muted), padding: '2px 8px', fontSize: 11 }}>🔄 New session</button>
+    </>
+  );
+}
+
+function placeholder(disabled: boolean, reason: string | undefined, running: boolean): string {
+  if (disabled) return reason ?? '';
+  if (running) return 'Message the lead…  (Enter to send)';
+  return 'What should the team do?  (Enter to run, Shift+Enter for a new line, ↑ for earlier prompts)';
+}
 const MAX_ROWS_PX = 160;
 
 /** The model picked last time, if it is still one the app offers. */
@@ -33,7 +53,7 @@ function savedModel(): Model {
  * first or last line recall earlier prompts. Read-only runs touch nothing; write runs work in their
  * own worktree.
  */
-export function CommandInput({ disabled, disabledReason, history, continuing, onNewSession, onSubmit }: Props) {
+export function CommandInput({ disabled, disabledReason, history, continuing, onNewSession, running, onSubmit }: Props) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState<RunMode>('read');
   const [model, setModel] = useState<Model>(savedModel);
@@ -87,14 +107,7 @@ export function CommandInput({ disabled, disabledReason, history, continuing, on
   return (
     <div style={{ borderTop: `1px solid ${color.border}`, background: color.panel }}>
     <div data-testid="session" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px 0', fontSize: 11, color: color.muted }}>
-      {continuing ? (
-        <>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>⟲ Continues the conversation from “{continuing}”</span>
-          <button type="button" onClick={onNewSession} style={{ ...button(color.muted), padding: '2px 8px', fontSize: 11 }}>🔄 New session</button>
-        </>
-      ) : (
-        <span>New conversation</span>
-      )}
+      <SessionLine running={running} continuing={continuing} onNewSession={onNewSession} />
     </div>
     <form
       onSubmit={(e) => { e.preventDefault(); submit(); }}
@@ -108,6 +121,7 @@ export function CommandInput({ disabled, disabledReason, history, continuing, on
             role="radio"
             aria-checked={mode === m}
             title={m === 'read' ? 'The agent can read but not change files.' : 'The agent changes files in its own git worktree; you merge or discard after.'}
+            disabled={running}
             onClick={() => setMode(m)}
             style={button(m === 'write' ? color.warn : color.ok, mode === m)}
           >
@@ -117,6 +131,7 @@ export function CommandInput({ disabled, disabledReason, history, continuing, on
       </div>
       <select
         aria-label="Model"
+        disabled={running}
         value={model}
         title={MODEL_HINT[model]}
         onChange={(e) => {
@@ -134,7 +149,7 @@ export function CommandInput({ disabled, disabledReason, history, continuing, on
         rows={1}
         value={text}
         disabled={disabled}
-        placeholder={disabled ? disabledReason : 'What should the team do?  (Enter to run, Shift+Enter for a new line, ↑ for earlier prompts)'}
+        placeholder={placeholder(disabled, disabledReason, running)}
         onChange={(e) => {
           setText(e.target.value);
           setHistoryIndex(null);
@@ -142,7 +157,7 @@ export function CommandInput({ disabled, disabledReason, history, continuing, on
         onKeyDown={onKeyDown}
         style={{ flex: 1, resize: 'none', padding: '8px 12px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 14, fontFamily: 'inherit', lineHeight: 1.4 }}
       />
-      <button type="submit" disabled={disabled || !text.trim()} style={button(color.accent, true)}>Run</button>
+      <button type="submit" disabled={disabled || !text.trim()} style={button(color.accent, true)}>{running ? 'Send' : 'Run'}</button>
     </form>
     </div>
   );
