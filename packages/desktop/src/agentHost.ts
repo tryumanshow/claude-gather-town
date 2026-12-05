@@ -10,12 +10,13 @@ import type { HostToMain } from './hostProtocol.js';
 import { MainToHost } from './hostProtocol.js';
 
 /**
- * The SDK's cli.js, outside app.asar in a packaged build: it and the ripgrep binary it runs
- * cannot be executed from inside the archive (electron-builder unpacks the SDK, see asarUnpack).
+ * The Claude Code binary from the SDK's package for this platform, outside app.asar in a packaged
+ * build: a binary cannot be executed from inside the archive (see asarUnpack).
  */
 function claudeCliPath(): string {
-  const cli = join(dirname(require.resolve('@anthropic-ai/claude-agent-sdk')), 'cli.js');
-  return cli.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+  const pkg = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`;
+  const binary = join(dirname(require.resolve(`${pkg}/package.json`)), process.platform === 'win32' ? 'claude.exe' : 'claude');
+  return binary.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
 }
 
 const port = process.parentPort;
@@ -35,7 +36,6 @@ async function runOnce(message: MainToHost & { type: 'start' }): Promise<void> {
         auth: spec.auth,
         configDir: spec.configDir,
         model: spec.model,
-        cliRuntime: { command: spec.cliCommand, env: { ELECTRON_RUN_AS_NODE: '1' } },
         cliPath: claudeCliPath(),
       })
     : new ReplayRuntime(spec.script as unknown as ReplayStep[]);

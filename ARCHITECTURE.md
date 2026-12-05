@@ -23,7 +23,7 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 ```
 
 - **Main** owns all state: the event store, the run service, credentials and both hosts. It opens no network port.
-- **Agent host**: one `utilityProcess` per run. It runs the Claude Agent SDK, which starts the Claude Code CLI as a child process using the app's own Electron binary with `ELECTRON_RUN_AS_NODE`. A crash or hang kills that run only; main stops a host that ignores cancel after 3 s.
+- **Agent host**: one `utilityProcess` per run. It runs the Claude Agent SDK, which starts Claude Code as a child process: a native binary from the SDK's package for the platform. A crash or hang kills that run only; main stops a host that ignores cancel after 3 s.
 - **Renderer**: sandboxed, `contextIsolation`, no Node. It sees only `window.gather` from the preload. The CSP is `script-src 'self'` with `connect-src 'none'`.
 - **PTY host**: the user's terminal panel, isolated from main so a native crash does not take the app down.
 
@@ -40,7 +40,8 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 |---|---|
 | The event log is the only source of truth. The screen is a projection; a restart rebuilds it from the store. | `world.test.ts` (projection and snapshot), `store.test.ts`, e2e "a read run completes ... and survives a restart" |
 | Every tool call passes the permission policy in a `PreToolUse` hook before it runs. A user denial or a timeout is recorded as an event. | `permissionPolicy.test.ts`, `sdkAdapter.test.ts`, e2e permission dialog |
-| Tools that change nothing pass without asking: starting or stopping a subagent (`Agent`, `Task`, `TaskOutput`, `TaskStop`), the agent's plan (`TodoWrite`) and tool-schema loading (`ToolSearch`). Tools the app cannot host are hidden from the model: `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `Skill`, and `EnterWorktree`, which would leave the run's own worktree. | `permissionPolicy.test.ts`, `sdk.smoke.test.ts` |
+| A run gets only the tools the app can show and gate (`RUN_TOOLS`, an allowlist): file tools, `Grep`, `Glob`, `Bash`, web tools and subagent tools. Each Claude Code release adds session tools (cron, monitors, cross-session messages, worktree switches) that must not reach a run, and native builds drop `Grep` and `Glob` unless asked. Tools that change nothing pass without asking: subagent tools (`Agent`, `Task`, `TaskOutput`, `TaskStop`), `TodoWrite` and `ToolSearch`. | `permissionPolicy.test.ts`, `sdk.smoke.test.ts` (Grep) |
+| An API error (an unknown model, a rejected request) fails the run, although the SDK reports it as a `success` result. | `sdkAdapter.test.ts` |
 | A subagent's tool calls, and the permission prompts its hook calls raise, are attributed to that subagent. Every spawn ends with `subagent_completed`, failed attempts included, so no character outlives its agent. | `sdkAdapter.test.ts`, `sdk.smoke.test.ts`, e2e `live.spec.ts` |
 | Read runs cannot change anything; write runs change only their worktree until the user merges. | `permissionPolicy.test.ts`, `gitWorkspaces.test.ts` |
 | A run and the terminal may only target a folder the user picked in the OS dialog. Main checks the path, never trusting the renderer. | e2e "a run can only target a workspace the user picked", "the terminal refuses a folder the user did not pick" |
@@ -48,18 +49,18 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 | The agent sees no user configuration: `settingSources: []`, a private `CLAUDE_CONFIG_DIR`, and from the user's environment only `PATH`, `HOME`, `TMPDIR`, `LANG` (plus the AWS variables a Bedrock login needs; Vertex uses the gcloud credentials under `HOME`). An OAuth token is never passed. | `sdkAdapter.test.ts` (`buildRuntimeEnv`) |
 | Credentials are encrypted at rest with the OS keychain and never sent to the renderer. | `secretStore.test.ts`, e2e "first run asks for credentials ... stores them encrypted" |
 | Characters are real agents only: the lead and the subagents it starts. Personas (`client/src/world/personas.ts`) decide looks and desks, not behaviour. | `world.test.ts` |
-| The whole office is always in view. While a run is going, the agent that acted last is marked. | `world.test.ts` (focus) |
+| The whole office is always in view, drawn in isometric 2.5D from the same scene model. While a run is going, the agent that acted last is marked. | `world.test.ts` (focus) |
 | `core` has no Electron dependency; domain code depends on nothing outside it. | `npm run lint:deps` (dependency-cruiser) |
 
 ## Packaging
 
 `electron-builder.yml` in `packages/desktop`:
 
-- The Claude Agent SDK and node-pty are unpacked from `app.asar`, because the CLI, its ripgrep binary and node-pty's helpers must be real files to execute. The agent host points the SDK at the unpacked `cli.js`.
-- Fuses: `onlyLoadAppFromAsar`, embedded asar integrity, cookie encryption on; `NODE_OPTIONS` and `--inspect` off.
-- `runAsNode` stays **on** because the CLI runs on the app's binary. This is an accepted risk: any local process can run JavaScript as this app (and so reach its keychain entry), but a process that can already run as the user has other ways to do harm. Revisit once the app is signed: shipping a separately signed Node binary for the CLI (about 100 MB more) would let this fuse go off.
+- The SDK's platform package (the Claude Code binary, about 400 MB) and node-pty are unpacked from `app.asar`, because binaries must be real files to execute. The agent host points the SDK at the unpacked binary. The packaged macOS app is about 680 MB, most of it Claude Code.
+- Claude Code must be new enough for the models users pick: Fable 5.2 needs 2.1.290 or newer. CI runs the real-API smoke on Fable 5.2 after merges to `main`, so an SDK that falls behind fails there.
+- Fuses: `onlyLoadAppFromAsar`, embedded asar integrity, cookie encryption on; `runAsNode`, `NODE_OPTIONS` and `--inspect` off. Nothing runs the app's binary as Node, so no other process can run JavaScript as this app.
 - `grantFileProtocolExtraPrivileges` stays on because the renderer is ES modules loaded from `file://`. Serving it from a custom `app://` protocol would let this go off.
-- CI builds an unpacked app on macOS, Windows and Linux and checks that the packaged binary can run the CLI.
+- CI builds an unpacked app on macOS, Windows and Linux and checks that the Claude Code binary inside it runs.
 - Releases: pushing a tag `v<version>` runs `.github/workflows/release.yml`, which builds installers on every OS and attaches them to a draft GitHub release. Signing and notarization switch on by themselves once the certificate and Apple secrets listed in that workflow exist; until then the installers are unsigned.
 - Real-API tests run in CI after merges to `main`, using the `ANTHROPIC_API_KEY` repository secret.
 

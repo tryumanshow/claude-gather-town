@@ -126,6 +126,8 @@ export class SdkEventMapper {
 
   private mapResult(message: SDKMessage & { type: 'result' }): RuntimeEvent[] {
     const usage: RuntimeEvent = { kind: 'usage_updated', turns: message.num_turns, costUsd: message.total_cost_usd };
+    // An API error (unknown model, bad request) comes back as subtype 'success' with is_error set.
+    if (message.subtype === 'success' && message.is_error) throw new Error(message.result.trim() || 'The agent stopped with an API error.');
     if (message.subtype === 'success') return [usage, { kind: 'finished', summary: message.result.trim() }];
     if (message.subtype === 'error_max_turns' || message.subtype === 'error_max_budget_usd') {
       throw new RuntimeLimitError(`The agent hit its ${message.subtype === 'error_max_turns' ? 'turn' : 'cost'} limit.`);

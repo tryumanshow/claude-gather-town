@@ -94,7 +94,8 @@ async function main(): Promise<void> {
     if (replay) return { kind: 'replay', script: replay as unknown as Record<string, unknown>[] };
     const auth = secrets.load();
     if (!auth) throw new Error('No model credentials are set. Add an API key, Bedrock or Vertex in Settings.');
-    return { kind: 'sdk', auth, configDir: join(userData, 'claude-config'), cliCommand: process.execPath };
+    // GATHER_MODEL picks a model for a run (development and CI); otherwise Claude Code's default.
+    return { kind: 'sdk', auth, configDir: join(userData, 'claude-config'), model: process.env.GATHER_MODEL || undefined };
   };
 
   const workspaces = new GitWorkspaces(join(userData, 'worktrees'));

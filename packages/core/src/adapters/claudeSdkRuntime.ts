@@ -1,16 +1,10 @@
-import { spawn } from 'node:child_process';
-import type { HookCallback, Options, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
 import type { ModelAuth } from '@theater/protocol';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentRunParams, AgentRuntime, RuntimeEvent } from '../ports.js';
 import { SdkEventMapper } from './sdkEventMapper.js';
 
 /** A program that runs the Claude Code CLI, with variables added to its environment. */
-export interface CliRuntime {
-  command: string;
-  env?: Record<string, string>;
-}
-
 export interface ClaudeSdkRuntimeConfig {
   auth: ModelAuth;
   /** App-private Claude Code config dir, so the user's own ~/.claude login and settings never leak in. */
@@ -18,26 +12,20 @@ export interface ClaudeSdkRuntimeConfig {
   model?: string;
   /** Variables passed through from the host environment (PATH is always kept). */
   inheritEnv?: readonly string[];
-  /**
-   * Program that runs the Claude Code CLI instead of a `node` on PATH. An installed app passes its
-   * own Electron binary with ELECTRON_RUN_AS_NODE=1, so users need no Node.js of their own.
-   */
-  cliRuntime?: CliRuntime;
-  /** Claude Code CLI (cli.js) to run; defaults to the SDK's own. Packaged apps point it outside app.asar. */
+  /** Claude Code executable to run; defaults to the SDK's platform binary. Packaged apps point it outside app.asar. */
   cliPath?: string;
 }
 
-/** Spawns the Claude Code CLI with `runtime.command` in place of the command the SDK chose. */
-export function cliSpawner(runtime: CliRuntime): (options: SpawnOptions) => SpawnedProcess {
-  return ({ args, cwd, env, signal }) =>
-    spawn(runtime.command, args, { cwd, env: { ...env, ...runtime.env }, signal, stdio: ['pipe', 'pipe', 'inherit'] }) as unknown as SpawnedProcess;
-}
-
 /**
- * Claude Code tools a run never gets. The app has no UI to answer a question or approve a plan,
- * worktrees are the app's job (EnterWorktree would leave the run's own), and runs load no skills.
+ * The only Claude Code tools a run gets: the ones the app can show and gate. An allowlist, because
+ * each Claude Code release adds session tools (cron, monitors, cross-session messages, worktree
+ * switches) that make no sense inside a run. Native builds also leave out Grep and Glob unless
+ * asked, which would push read runs to search through Bash. Names a build lacks are ignored.
  */
-export const HIDDEN_TOOLS: readonly string[] = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree', 'Skill'];
+export const RUN_TOOLS: readonly string[] = [
+  'Read', 'Glob', 'Grep', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch',
+  'Task', 'Agent', 'TaskOutput', 'TaskStop', 'TodoWrite', 'ToolSearch',
+];
 
 /** Process environment for the Claude Code child: only what it needs, never the user's OAuth token. */
 export function buildRuntimeEnv(config: ClaudeSdkRuntimeConfig, host: NodeJS.ProcessEnv): Record<string, string> {
@@ -105,11 +93,9 @@ export class ClaudeSdkRuntime implements AgentRuntime {
       settingSources: [],
       persistSession: false,
       systemPrompt: { type: 'preset', preset: 'claude_code' },
-      tools: { type: 'preset', preset: 'claude_code' },
-      disallowedTools: [...HIDDEN_TOOLS],
+      tools: [...RUN_TOOLS],
       permissionMode: 'default',
       hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
-      ...(this.config.cliRuntime ? { spawnClaudeCodeProcess: cliSpawner(this.config.cliRuntime) } : {}),
       ...(this.config.cliPath ? { pathToClaudeCodeExecutable: this.config.cliPath } : {}),
       // Reached only if Claude Code still asks after the hook; decide through the same gate.
       canUseTool: async (toolName, input, { agentID }) => {

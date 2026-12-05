@@ -19,7 +19,7 @@ function smokeService(root: string, budget: { maxTurns: number; maxUsd: number; 
   const store = new SqliteEventStore(':memory:');
   let id = 0;
   const service = new RunService({
-    runtime: new ClaudeSdkRuntime({ auth: { kind: 'api_key', apiKey: apiKey! }, configDir: join(root, 'claude-config') }),
+    runtime: new ClaudeSdkRuntime({ auth: { kind: 'api_key', apiKey: apiKey! }, configDir: join(root, 'claude-config'), model: process.env.CLAUDE_MODEL }),
     store,
     workspaces: new GitWorkspaces(join(root, 'worktrees')),
     clock: { now: () => new Date() },
@@ -36,12 +36,12 @@ describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
     const root = mkdtempSync(join(tmpdir(), 'smoke-'));
     const repo = join(root, 'repo');
     execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-    writeFileSync(join(repo, 'secret-word.txt'), 'pelican\n');
+    writeFileSync(join(repo, 'notes.txt'), 'the secret word is pelican\n');
 
     const { service, store } = smokeService(root, { maxTurns: 6, maxUsd: 0.25, timeoutMs: 150_000 });
 
     const { runId, done } = await service.start({
-      prompt: 'Read secret-word.txt with the Read tool and reply with only the word in it.',
+      prompt: 'Find the file that mentions "secret" with the Grep tool, read it with the Read tool, and reply with only the secret word.',
       mode: 'read',
       workspacePath: repo,
     });
@@ -53,6 +53,8 @@ describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
     // The PreToolUse hook gate must see Read even though Claude Code would auto-allow it.
     expect(events).toContainEqual(expect.objectContaining({ kind: 'permission_decided', decidedBy: 'policy', ruleId: 'read' }));
     expect(events).toContainEqual(expect.objectContaining({ kind: 'tool_used', tool: 'Read' }));
+    // Native Claude Code builds drop Grep unless the run asks for it (RUN_TOOLS).
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'tool_used', tool: 'Grep' }));
   });
 
   it('attributes a subagent\'s tool calls, including those the hook gate sees, to that subagent', async () => {

@@ -1,6 +1,6 @@
 # Claude Gather Town
 
-A desktop app that shows a Claude coding agent at work as characters in a small pixel office. You give the lead agent a task on a folder you pick; every character on the map is a real agent of that run (the lead, and each subagent it starts), and where it walks shows what it is doing: reading in the Research Lab, editing in the Code Workshop, running commands in the Tool Forge, waiting for your permission in the Message Center.
+A desktop app that shows a Claude coding agent at work as characters in a small isometric office. You give the lead agent a task on a folder you pick; every character on the map is a real agent of that run (the lead, and each subagent it starts), and where it walks shows what it is doing: reading in the Research Lab, editing in the Code Workshop, running commands in the Tool Forge, waiting for your permission in the Message Center.
 
 Nothing on screen is simulated. The picture is a projection of the run's recorded event log, so a restart or a replay shows exactly what happened.
 
@@ -14,7 +14,8 @@ Nothing on screen is simulated. The picture is a projection of the run's recorde
 
 - macOS, Windows or Linux. Write runs need `git` on PATH and a folder that is a git repository.
 - Model credentials, one of: an Anthropic API key, Amazon Bedrock, or Google Vertex AI. They are stored encrypted with the OS keychain (Electron `safeStorage`). Claude.ai subscription login is not supported.
-- No separate Node.js install: the app runs the Claude Code CLI with its own Electron binary.
+- No separate Node.js or Claude Code install: the app ships Claude Code for its platform.
+- Any model the bundled Claude Code supports; tested on Claude Fable 5.2. `GATHER_MODEL=<model id>` picks one when launching from source.
 
 ## Develop
 

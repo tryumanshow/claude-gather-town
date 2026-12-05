@@ -1,6 +1,6 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
-import { buildRuntimeEnv, cliSpawner } from '../adapters/claudeSdkRuntime.js';
+import { buildRuntimeEnv } from '../adapters/claudeSdkRuntime.js';
 import { SdkEventMapper } from '../adapters/sdkEventMapper.js';
 import { RuntimeLimitError } from '../ports.js';
 
@@ -81,6 +81,11 @@ describe('SdkEventMapper', () => {
     ]);
   });
 
+  it('fails a run whose result is an API error, even though the SDK labels it success', () => {
+    const apiError = result({ subtype: 'success', is_error: true, result: 'API Error: 400 Claude Code 2.1.71 does not support this model' });
+    expect(() => new SdkEventMapper().map(apiError)).toThrow(/does not support this model/);
+  });
+
   it('raises a limit error for the SDK budget and turn caps, and a plain error otherwise', () => {
     const mapper = new SdkEventMapper();
     expect(() => mapper.map(result({ subtype: 'error_max_budget_usd' }))).toThrow(RuntimeLimitError);
@@ -109,22 +114,5 @@ describe('buildRuntimeEnv', () => {
     expect(env).not.toHaveProperty('ANTHROPIC_API_KEY');
     expect(env).not.toHaveProperty('GITHUB_TOKEN');
     expect(env).toMatchObject({ CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_VERTEX_PROJECT_ID: 'p' });
-  });
-});
-
-describe('cliSpawner', () => {
-  it('runs the CLI arguments with the given program and merges its env', async () => {
-    const spawnCli = cliSpawner({ command: process.execPath, env: { GATHER_PROBE: 'electron-as-node' } });
-    const child = spawnCli({
-      command: 'node',
-      args: ['-e', 'process.stdout.write(process.env.GATHER_PROBE + ":" + process.env.KEEP)'],
-      env: { KEEP: 'kept', PATH: process.env.PATH },
-      signal: new AbortController().signal,
-    });
-    let out = '';
-    child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString(); });
-    const code = await new Promise((resolve) => child.once('exit', resolve));
-    expect(code).toBe(0);
-    expect(out).toBe('electron-as-node:kept');
   });
 });

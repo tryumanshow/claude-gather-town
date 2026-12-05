@@ -175,3 +175,13 @@
 - CI `live` job: main 에 push 될 때만, `ANTHROPIC_API_KEY` secret 으로 실제 API 테스트. secret 이 없으면 테스트가 스스로 건너뜀
 - 서명 준비: `release.yml` (태그 `v*` → OS 3개 설치 파일 → draft GitHub release). secret 이 생기면 서명·공증이 자동으로 켜지고, 없으면 서명 없이 빌드. electron-builder `publish: github`
 - 아직: 인증서 자체, 자동 업데이트(서명 필요), 크래시 리포트
+
+## 2.5D 맵 + Fable 5.2 검증
+
+- [x] 맵을 아이소메트릭 2.5D 로 다시 그림 (`IsoWorldScene`). SceneModel 은 그대로라 이벤트·권한 쪽 변경 없음. 맵 전체가 한 화면에 들어오고 글자는 맵 축소와 별개로 읽히는 크기
+- [x] Fable 5.2 실제 API 검증에서 나온 문제
+  - SDK 0.2.71 의 Claude Code 2.1.71 이 Fable 5.2 를 지원하지 않음 (2.1.290 이상 필요) → SDK 0.3.337 (Claude Code 2.1.337) 로 올림
+  - 새 SDK 는 Claude Code 를 플랫폼별 네이티브 바이너리로 줌 → Electron 을 Node 로 돌릴 필요가 없어져서 `runAsNode` fuse 를 끔. 대신 앱 크기가 약 680 MB
+  - API 오류(지원 안 되는 모델 등)가 `run_completed` 로 기록되던 버그 → `run_failed` 로
+  - 새 Claude Code 가 cron·monitor·세션 간 메시지 같은 도구를 늘렸고, 네이티브 빌드는 Grep/Glob 을 기본으로 빼서 읽기 run 이 Bash 로 검색하려 함 → 도구를 허용 목록(`RUN_TOOLS`)으로 바꿈
+- [x] 검증: 단위 테스트 전부, e2e 11개, 실제 API smoke (Fable 5.2 와 기본 모델 둘 다), 실제 앱 run (Fable 5.2), 패키징된 앱의 Claude Code 바이너리 실행과 fuse 확인
