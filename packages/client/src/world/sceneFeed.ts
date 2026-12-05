@@ -1,18 +1,19 @@
-import type { SceneAgent } from './sceneModel.ts';
+import type { Scene } from './sceneModel.ts';
+import { EMPTY_SCENE } from './sceneModel.ts';
 
 /**
- * Hands the latest scene model to the game scene. The scene may start after the first model
- * is published (Phaser boots asynchronously), so a new subscriber gets the latest one at once.
+ * Hands the latest scene to the game scene. The scene may start after the first one is published
+ * (Phaser boots asynchronously), so a new subscriber gets the latest one at once.
  */
-let latest: readonly SceneAgent[] = [];
-const subscribers = new Set<(model: readonly SceneAgent[]) => void>();
+let latest: Scene = EMPTY_SCENE;
+const subscribers = new Set<(scene: Scene) => void>();
 
-export function publishScene(model: readonly SceneAgent[]): void {
-  latest = model;
-  for (const subscriber of subscribers) subscriber(model);
+export function publishScene(scene: Scene): void {
+  latest = scene;
+  for (const subscriber of subscribers) subscriber(scene);
 }
 
-export function subscribeScene(subscriber: (model: readonly SceneAgent[]) => void): () => void {
+export function subscribeScene(subscriber: (scene: Scene) => void): () => void {
   subscribers.add(subscriber);
   subscriber(latest);
   return () => subscribers.delete(subscriber);

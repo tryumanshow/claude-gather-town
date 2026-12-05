@@ -26,6 +26,10 @@ export interface AgentView {
   lastMessage: { seq: number; text: string } | null;
   /** Seq of the latest event about this agent: the camera follows the agent that acted last. */
   lastActiveSeq: number;
+  /** Seq of the event that brought the agent in (run_started for the lead, subagent_spawned otherwise). */
+  spawnedSeq: number;
+  /** Seq of the event that ended the agent's work, once it ended. */
+  endedSeq: number | null;
 }
 
 export type RunStatus = 'running' | 'completed' | 'failed';
@@ -136,10 +140,10 @@ function setAgent(state: WorldState, key: string, patch: Partial<AgentView>): Wo
   return { ...state, agents: { ...state.agents, [key]: { ...current, ...patch } } };
 }
 
-function addAgent(state: WorldState, agent: Omit<AgentView, 'order' | 'lastTool' | 'lastMessage' | 'lastActiveSeq'>): WorldState {
+function addAgent(state: WorldState, agent: Omit<AgentView, 'order' | 'lastTool' | 'lastMessage' | 'lastActiveSeq' | 'endedSeq'>): WorldState {
   if (state.agents[agent.key]) return state;
   const order = Object.values(state.agents).filter((a) => a.runId === agent.runId).length;
-  return { ...state, agents: { ...state.agents, [agent.key]: { ...agent, order, lastTool: null, lastMessage: null, lastActiveSeq: 0 } } };
+  return { ...state, agents: { ...state.agents, [agent.key]: { ...agent, order, lastTool: null, lastMessage: null, lastActiveSeq: 0, endedSeq: null } } };
 }
 
 function setRun(state: WorldState, runId: string, patch: Partial<RunView>): WorldState {
@@ -159,10 +163,10 @@ function recordFile(state: WorldState, runId: string, agentKey: string, seq: num
 }
 
 /** Ends a run: every agent still working stops, and its open prompts close. */
-function endRun(state: WorldState, runId: string, status: AgentStatus): WorldState {
+function endRun(state: WorldState, runId: string, status: AgentStatus, seq: number): WorldState {
   const agents = { ...state.agents };
   for (const agent of Object.values(agents)) {
-    if (agent.runId === runId && agent.status === 'active') agents[agent.key] = { ...agent, status, activity: 'idle' };
+    if (agent.runId === runId && agent.status === 'active') agents[agent.key] = { ...agent, status, activity: 'idle', endedSeq: seq };
   }
   const permissions = Object.fromEntries(Object.entries(state.permissions).filter(([, p]) => p.runId !== runId));
   return { ...state, agents, permissions };
@@ -185,7 +189,7 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
           },
         },
       };
-      return addAgent(next, { key: agentKey(runId, LEAD), runId, agentId: LEAD, parentKey: null, personaId: null, label: 'Lead', status: 'active', activity: 'thinking' });
+      return addAgent(next, { key: agentKey(runId, LEAD), runId, agentId: LEAD, parentKey: null, personaId: null, label: 'Lead', status: 'active', activity: 'thinking', spawnedSeq: seq });
     }
     case 'agent_message':
       return setAgent(state, key!, { lastMessage: { seq, text: event.text }, activity: 'talking' });
@@ -202,12 +206,12 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
       const parentKey = agentKey(runId, event.parentAgentId);
       const spawned = addAgent(state, {
         key: key!, runId, agentId: event.agentId, parentKey, personaId: event.personaId ?? null,
-        label: event.personaId ?? 'Subagent', status: 'active', activity: 'thinking',
+        label: event.personaId ?? 'Subagent', status: 'active', activity: 'thinking', spawnedSeq: seq,
       });
       return setAgent(spawned, parentKey, { activity: 'delegating' });
     }
     case 'subagent_completed':
-      return setAgent(state, key!, { status: event.status === 'completed' ? 'done' : event.status, activity: 'idle' });
+      return setAgent(state, key!, { status: event.status === 'completed' ? 'done' : event.status, activity: 'idle', endedSeq: seq });
     case 'permission_requested':
       return setAgent(
         { ...state, permissions: { ...state.permissions, [event.requestId]: { requestId: event.requestId, runId, agentKey: key!, tool: event.tool, summary: event.summary } } },
@@ -225,9 +229,9 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
     case 'workspace_resolved':
       return setRun(state, runId, { resolution: { action: event.action, outcome: event.outcome, detail: event.detail } });
     case 'run_completed':
-      return endRun(setRun(state, runId, { status: 'completed', summary: event.summary }), runId, 'done');
+      return endRun(setRun(state, runId, { status: 'completed', summary: event.summary }), runId, 'done', seq);
     case 'run_failed':
-      return endRun(setRun(state, runId, { status: 'failed', failure: { reason: event.reason, message: event.message } }), runId, event.reason === 'cancelled' ? 'stopped' : 'failed');
+      return endRun(setRun(state, runId, { status: 'failed', failure: { reason: event.reason, message: event.message } }), runId, event.reason === 'cancelled' ? 'stopped' : 'failed', seq);
   }
 }
 

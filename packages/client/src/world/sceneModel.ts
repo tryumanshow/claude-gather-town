@@ -138,17 +138,36 @@ function residents(taken: ReadonlySet<string>): SceneAgent[] {
 }
 
 /** The focused run's agents, then the teammates no agent is using, idle at their desks. */
+/**
+ * Whether an agent is still on the map. A subagent that finished stays to report back, then leaves
+ * once its lead acts again or the run ends, as the original app's temporary agents did.
+ */
+function onMap(agent: AgentView, lead: AgentView | undefined, runRunning: boolean): boolean {
+  if (agent.parentKey === null || agent.endedSeq === null) return true;
+  if (!runRunning) return false;
+  return !lead || lead.lastActiveSeq <= agent.endedSeq;
+}
+
+/** The zone an agent works in right now, or null at its desk. A new subagent gets its brief in planning. */
+function workZone(agent: AgentView): ZoneName | null {
+  if (agent.status !== 'active') return null;
+  if (agent.parentKey !== null && agent.lastTool === null) return 'planning';
+  return ZONE_FOR_ACTIVITY[agent.activity] ?? null;
+}
+
 export function sceneModel(state: WorldState): SceneAgent[] {
   const run = focusRun(state);
   if (!run) return residents(new Set());
-  const agents = Object.values(state.agents).filter((a) => a.runId === run.runId).sort((a, b) => a.order - b.order);
+  const all = Object.values(state.agents).filter((a) => a.runId === run.runId).sort((a, b) => a.order - b.order);
+  const lead = all.find((a) => a.parentKey === null);
+  const agents = all.filter((a) => onMap(a, lead, run.status === 'running'));
   const personas = assignPersonas(agents);
   const focusKey = run.status === 'running' ? latestActive(agents) : null;
   const zoneCounts = new Map<ZoneName, number>();
 
   const working: SceneAgent[] = agents.map((agent) => {
     const persona = personas.get(agent.key)!;
-    const zone = agent.status === 'active' ? (ZONE_FOR_ACTIVITY[agent.activity] ?? null) : null;
+    const zone = workZone(agent);
     let position = { x: centre(persona.seat.x), y: centre(persona.seat.y) };
     if (zone) {
       const index = zoneCounts.get(zone) ?? 0;
@@ -173,3 +192,36 @@ export function sceneModel(state: WorldState): SceneAgent[] {
   const taken = new Set([...personas.values()].map((p) => p.id));
   return [...working, ...residents(taken)];
 }
+
+/** Mail flying between two agents: work handed out, and a finished subagent's report coming back. */
+export interface SceneMail {
+  key: string;
+  from: string;
+  to: string;
+}
+
+/** What the scene shows besides agents: mail between them, and the prompt in your speech bubble. */
+export function sceneExtras(state: WorldState): { mail: SceneMail[]; youSay: { key: string; text: string } | null } {
+  const run = focusRun(state);
+  if (!run) return { mail: [], youSay: null };
+  const mail: SceneMail[] = [];
+  const agents = Object.values(state.agents).filter((a) => a.runId === run.runId && a.parentKey !== null);
+  for (const agent of agents) {
+    mail.push({ key: `${run.runId}/${agent.spawnedSeq}`, from: agent.parentKey!, to: agent.key });
+    if (agent.status === 'done' && agent.endedSeq !== null) {
+      mail.push({ key: `${run.runId}/${agent.endedSeq}`, from: agent.key, to: agent.parentKey! });
+    }
+  }
+  mail.sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
+  return { mail, youSay: { key: run.runId, text: run.prompt } };
+}
+
+/** Everything the game scene draws. `live` is false while past runs load, so they appear without their effects. */
+export interface Scene {
+  agents: readonly SceneAgent[];
+  mail: readonly SceneMail[];
+  youSay: { key: string; text: string } | null;
+  live: boolean;
+}
+
+export const EMPTY_SCENE: Scene = { agents: [], mail: [], youSay: null, live: false };

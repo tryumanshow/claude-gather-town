@@ -14,7 +14,7 @@ import { DEFAULT_SPLIT, clampSplit, isTyping, promptHistory, windowTitle } from 
 import { button, color } from './ui/theme.ts';
 import { useWorld } from './ui/useWorld.ts';
 import { publishScene } from './world/sceneFeed.ts';
-import { sceneModel } from './world/sceneModel.ts';
+import { sceneExtras, sceneModel } from './world/sceneModel.ts';
 import { WorldStore } from './world/store.ts';
 import { focusRun } from './world/worldState.ts';
 
@@ -48,6 +48,8 @@ export default function App() {
   const [showTerminal, setShowTerminal] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editingAuth, setEditingAuth] = useState(false);
+  /** False until past runs have loaded; the map skips their effects. */
+  const [live, setLive] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [split, setSplit] = useState(() => clampSplit(savedNumber(SPLIT_KEY, DEFAULT_SPLIT)));
   const [panelOpen, setPanelOpen] = useState(() => localStorage.getItem(PANEL_KEY) !== 'false');
@@ -58,7 +60,10 @@ export default function App() {
   useEffect(() => {
     void api.auth.status().then(setAuth);
     let stop: (() => void) | undefined;
-    void store.start().then((unsubscribe) => { stop = unsubscribe; });
+    void store.start().then((unsubscribe) => {
+      stop = unsubscribe;
+      setLive(true);
+    });
     return () => stop?.();
   }, []);
 
@@ -104,7 +109,7 @@ export default function App() {
     });
   };
 
-  const scene = useMemo(() => sceneModel(world), [world]);
+  const scene = useMemo(() => ({ agents: sceneModel(world), ...sceneExtras(world), live }), [world, live]);
   useEffect(() => {
     publishScene(scene);
   }, [scene]);

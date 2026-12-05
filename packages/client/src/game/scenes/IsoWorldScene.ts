@@ -1,7 +1,9 @@
 import Phaser from 'phaser';
 import { MAP_HEIGHT, MAP_WIDTH, TILE_SIZE, ZONES } from '../mapConfig.ts';
 import type { ZoneName } from '../mapConfig.ts';
-import type { SceneAgent, SceneState } from '../../world/sceneModel.ts';
+import type { Scene, SceneAgent, SceneState } from '../../world/sceneModel.ts';
+import { EMPTY_SCENE } from '../../world/sceneModel.ts';
+import { diffScene } from '../cues.ts';
 import { PERSONAS } from '../../world/personas.ts';
 import { subscribeScene } from '../../world/sceneFeed.ts';
 import { SpriteGenerator } from '../SpriteGenerator.ts';
@@ -43,6 +45,23 @@ const FLOOR: Record<ZoneName | 'hall', [number, number]> = {
   'tool-forge': [0xf0c0b8, 0xeab2a9],
 };
 
+/** Ring pulse colour when an agent enters a state (the original app's palette). */
+const STATE_RING: Partial<Record<SceneState, number>> = { thinking: 0x9b59b6, acting: 0x3498db, completed: 0x2ecc71, failed: 0xe74c3c };
+
+const TOOL_ICON: Record<string, string> = {
+  Read: '📖', Edit: '✏️', Write: '📝', NotebookEdit: '📓', Bash: '💻', Grep: '🔍', Glob: '📂',
+  WebSearch: '🌐', WebFetch: '📡', Task: '✨', Agent: '✨', TaskOutput: '📥', TaskStop: '⏹', TodoWrite: '📋', ToolSearch: '🧰',
+};
+
+/** How close (screen pixels at zoom 1) your character must be for a name tag to light up. */
+const NEAR = 110;
+
+/** Red and blue channel gains per room: warm where people sit, cool where machines work. */
+const ZONE_TONE: Record<ZoneName | 'hall', [number, number]> = {
+  hall: [1, 1], desks: [1.05, 0.95], 'message-center': [1.06, 0.95], planning: [1.03, 0.98],
+  'code-workshop': [0.97, 1.04], 'research-lab': [0.97, 1.04], 'tool-forge': [0.95, 1.06],
+};
+
 const STATE_ICON: Record<SceneState, string> = {
   thinking: '💭', acting: '⚡', communicating: '💬', waiting: '✋', completed: '✅', failed: '❌', idle: '',
 };
@@ -81,19 +100,36 @@ interface IsoAgent {
   ring: Phaser.GameObjects.Ellipse;
   /** Name tag, drawn above all furniture and kept on the character each frame. */
   nameplate: Phaser.GameObjects.Container;
+  breathing: Phaser.Tweens.Tween;
   type: string;
+  resident: boolean;
   bubble: Phaser.GameObjects.Container | null;
   walk: Phaser.Tweens.Tween | null;
 }
 
 export class IsoWorldScene extends Phaser.Scene {
   private agents = new Map<string, IsoAgent>();
-  private shown = new Map<string, SceneAgent>();
+  private shown: Scene = EMPTY_SCENE;
   private focusKey: string | null = null;
   private alive = false;
   /** The user's own character, in tile space; it starts at the user's desk. */
-  private player: { container: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Sprite; name: Phaser.GameObjects.Text; at: { x: number; y: number } } | null = null;
+  private player: {
+    container: Phaser.GameObjects.Container;
+    sprite: Phaser.GameObjects.Sprite;
+    name: Phaser.GameObjects.Text;
+    at: { x: number; y: number };
+    bubble: Phaser.GameObjects.Container | null;
+    lastDust: number;
+  } | null = null;
   private keysDown = new Set<string>();
+  private monitors: Phaser.GameObjects.Image[] = [];
+  private racks: Phaser.GameObjects.Image[] = [];
+  private lampGlows: Phaser.GameObjects.Ellipse[] = [];
+  private mug: { x: number; y: number } | null = null;
+  /** The room your character is in, its name shown as a banner on entry. */
+  private zoneHere: ZoneName | 'hall' | null = null;
+  private banner: Phaser.GameObjects.Text | null = null;
+  private tone: Phaser.FX.ColorMatrix | null = null;
 
   constructor() {
     super({ key: 'IsoWorldScene' });
@@ -112,6 +148,7 @@ export class IsoWorldScene extends Phaser.Scene {
     this.setupCamera();
     this.spawnPlayer();
     this.listenToKeys();
+    this.startAmbience();
 
     const unsubscribe = subscribeScene((model) => {
       if (this.alive) this.reconcile(model);
@@ -123,9 +160,19 @@ export class IsoWorldScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
-    this.movePlayer(delta / 1000);
+    this.movePlayer(delta / 1000, time);
+    const you = this.player?.container;
+    if (this.banner?.active) {
+      const view = this.cameras.main.worldView;
+      this.banner.setPosition(view.centerX, view.top + 40 / this.cameras.main.zoom).setScale(1 / this.cameras.main.zoom / TEXT);
+    }
+    if (this.player?.bubble?.active) this.placeBubble(this.player.bubble, this.player.container.x, this.player.container.y);
     for (const [key, agent] of this.agents) {
       agent.nameplate.setPosition(agent.container.x, agent.container.y).setScale(agent.container.scale);
+      if (agent.bubble?.active) this.placeBubble(agent.bubble, agent.container.x, agent.container.y);
+      // Walking up to someone lights up their name tag, and shows an idle teammate's name.
+      const near = you !== undefined && Math.hypot(you.x - agent.container.x, you.y - agent.container.y) < NEAR;
+      agent.nameplate.setVisible(!agent.resident || near).setAlpha(near ? 1 : 0.85);
       const focused = key === this.focusKey;
       agent.ring.setVisible(focused);
       if (focused) agent.ring.setScale(1 + Math.sin(time / 220) * 0.12);
@@ -147,10 +194,10 @@ export class IsoWorldScene extends Phaser.Scene {
     const container = this.add.container(x, y, [shadow, sprite]).setDepth(y + 5);
     // Above all furniture, so the user never loses their own character behind a desk.
     name.setPosition(x, y + 8).setDepth(90001);
-    this.player = { container, sprite, name, at };
+    this.player = { container, sprite, name, at, bubble: null, lastDust: 0 };
   }
 
-  private movePlayer(seconds: number): void {
+  private movePlayer(seconds: number, time: number): void {
     if (!this.player) return;
     const { position, facing } = stepPlayer(this.player.at, this.keysDown, seconds);
     this.player.sprite.play(facing ? `${PLAYER_TYPE}_walk_${facing}` : `${PLAYER_TYPE}_idle`, true);
@@ -159,6 +206,77 @@ export class IsoWorldScene extends Phaser.Scene {
     const { x, y } = isoPoint(position.x, position.y);
     this.player.container.setPosition(x, y).setDepth(y + 5);
     this.player.name.setPosition(x, y + 8);
+    if (time - this.player.lastDust > 120) {
+      this.player.lastDust = time;
+      this.dust(x, y);
+    }
+    this.enterZone(position);
+  }
+
+  /** On entering a room: its name as a banner, and the room's colour tone (warm desks, cool machine rooms). */
+  private enterZone(at: { x: number; y: number }): void {
+    const zone = this.zoneAt(at.x, at.y);
+    if (zone === this.zoneHere) return;
+    this.zoneHere = zone;
+    this.tone?.reset();
+    const [r, b] = ZONE_TONE[zone];
+    this.tone?.set([r, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, b, 0, 0, 0, 0, 0, 1, 0]);
+    if (zone === 'hall') return;
+    const label = ZONES.find((z) => z.name === zone)!;
+    this.banner?.destroy();
+    const banner = this.add.text(0, 0, label.label, {
+      fontFamily: '-apple-system, "Segoe UI", sans-serif', fontSize: px(18), fontStyle: 'bold', color: '#ffffff',
+      backgroundColor: `${label.color}dd`, padding: { x: 14, y: 6 }, resolution: 2,
+    }).setOrigin(0.5).setDepth(99000).setAlpha(0);
+    this.banner = banner;
+    this.tweens.add({ targets: banner, alpha: 1, duration: 200, hold: 1400, yoyo: true, onComplete: () => banner.destroy() });
+  }
+
+  /** Office life: flickering monitors, blinking server lights, breathing lamps, drifting dust, steam over your mug, a vignette. */
+  private startAmbience(): void {
+    for (const screen of this.monitors) {
+      this.tweens.add({ targets: screen, alpha: 0.82, duration: Phaser.Math.Between(120, 260), yoyo: true, repeat: -1, repeatDelay: Phaser.Math.Between(2500, 7000), delay: Phaser.Math.Between(0, 4000) });
+    }
+    for (const rack of this.racks) {
+      for (let i = 0; i < 3; i++) {
+        const led = this.add.rectangle(rack.x - 4 + i * 4, rack.y - 30 + i * 6, 2.5, 2.5, i === 1 ? 0xff6b6b : 0x5dff9a).setDepth(rack.depth + 0.1);
+        this.tweens.add({ targets: led, alpha: 0.15, duration: Phaser.Math.Between(300, 900), yoyo: true, repeat: -1, delay: Phaser.Math.Between(0, 900) });
+      }
+    }
+    for (const glow of this.lampGlows) {
+      this.tweens.add({ targets: glow, alpha: 0.6, scale: 1.08, duration: 2200, yoyo: true, repeat: -1, ease: 'Sine.easeInOut', delay: Phaser.Math.Between(0, 2000) });
+    }
+    this.time.addEvent({
+      delay: 450, loop: true, callback: () => {
+        const { x, y } = isoPoint(Phaser.Math.FloatBetween(1, MAP_WIDTH - 1), Phaser.Math.FloatBetween(1, MAP_HEIGHT - 1));
+        const mote = this.add.circle(x, y - Phaser.Math.Between(10, 60), 1.5, 0xfff3d6, 0.5).setDepth(97000);
+        this.tweens.add({ targets: mote, x: x + Phaser.Math.Between(-20, 20), y: mote.y - Phaser.Math.Between(20, 50), alpha: 0, duration: Phaser.Math.Between(2500, 4500), onComplete: () => mote.destroy() });
+      },
+    });
+    if (this.mug) {
+      const { x, y } = this.mug;
+      this.add.rectangle(x, y - 16, 6, 7, 0xf5f5f5).setDepth(y + 2);
+      this.time.addEvent({
+        delay: 600, loop: true, callback: () => {
+          const puff = this.add.circle(x + Phaser.Math.Between(-2, 2), y - 22, 2.5, 0xffffff, 0.45).setDepth(y + 3);
+          this.tweens.add({ targets: puff, y: puff.y - 22, x: puff.x + Phaser.Math.Between(-5, 5), alpha: 0, scale: 2, duration: 1600, onComplete: () => puff.destroy() });
+        },
+      });
+    }
+    if (this.renderer.type === Phaser.WEBGL) {
+      this.cameras.main.postFX.addVignette(0.5, 0.5, 0.95, 0.3);
+      this.tone = this.cameras.main.postFX.addColorMatrix();
+    }
+  }
+
+  private dust(x: number, y: number): void {
+    for (let i = 0; i < Phaser.Math.Between(1, 3); i++) {
+      const puff = this.add.circle(x + Phaser.Math.Between(-6, 6), y + Phaser.Math.Between(-2, 2), Phaser.Math.Between(1, 2) * 1.5, 0xccbbaa, 0.45).setDepth(y + 1);
+      this.tweens.add({
+        targets: puff, x: puff.x + Phaser.Math.Between(-8, 8), y: puff.y + Phaser.Math.Between(-10, -3), alpha: 0, scale: 0.3,
+        duration: Phaser.Math.Between(250, 450), onComplete: () => puff.destroy(),
+      });
+    }
   }
 
   /**
@@ -261,7 +379,7 @@ export class IsoWorldScene extends Phaser.Scene {
     for (let ty = 2; ty < MAP_HEIGHT; ty += 6) lampSpots.push([MAP_WIDTH + 1, ty]);
     for (const [lx, ly] of lampSpots) {
       const { x, y } = isoPoint(lx, ly);
-      this.add.ellipse(x, y, 90, 45, 0xffd27a, 0.12).setDepth(-8);
+      this.lampGlows.push(this.add.ellipse(x, y, 90, 45, 0xffd27a, 0.12).setDepth(-8));
       this.add.rectangle(x, y, 3, 34, 0x2b2f3a).setOrigin(0.5, 1).setDepth(y);
       this.add.circle(x, y - 36, 5, 0xffe3a3).setDepth(y + 0.1);
     }
@@ -359,13 +477,13 @@ export class IsoWorldScene extends Phaser.Scene {
     const monitor = this.boxTexture('iso_monitor', 0.5, 0.12, 14, { top: 0x2b2f3a, left: 0x5fa8e8, right: 0x1f232b });
     for (const { seat: { x: sx, y: sy } } of PERSONAS) {
       this.placeBox(sx - 0.3, sy - 1.1, 1.6, 0.8, desk);
-      this.placeBox(sx + 0.2, sy - 1.0, 0.5, 0.12, monitor, 14);
+      this.monitors.push(this.placeBox(sx + 0.2, sy - 1.0, 0.5, 0.12, monitor, 14));
     }
 
     // Code workshop: a hot desk behind each spot where an editing agent stands.
     for (const [sx, sy] of ZONES.find((z) => z.name === 'code-workshop')?.spots ?? []) {
       this.placeBox(sx, sy - 1, 1.6, 0.8, desk);
-      this.placeBox(sx + 0.5, sy - 0.9, 0.5, 0.12, monitor, 14);
+      this.monitors.push(this.placeBox(sx + 0.5, sy - 0.9, 0.5, 0.12, monitor, 14));
     }
 
     // Planning: a meeting table and a whiteboard on the back wall.
@@ -400,12 +518,12 @@ export class IsoWorldScene extends Phaser.Scene {
         g.fillRect(6, 0.8 * HH + 8 + i * 6, 3, 2);
       }
     });
-    for (let tx = 11.5; tx < 19.5; tx += 1.4) this.placeBox(tx, 1.05, 0.8, 0.8, rack);
+    for (let tx = 11.5; tx < 19.5; tx += 1.4) this.racks.push(this.placeBox(tx, 1.05, 0.8, 0.8, rack));
 
     // Your desk: two monitors, and a sofa where agents wait for your answer.
     this.placeBox(23.2, 12.6, 2.4, 1, this.boxTexture('iso_mydesk', 2.4, 1, 14, shade(0x8d5a3b)));
-    this.placeBox(23.6, 12.7, 0.5, 0.12, monitor, 14);
-    this.placeBox(24.6, 12.7, 0.5, 0.12, monitor, 14);
+    this.monitors.push(this.placeBox(23.6, 12.7, 0.5, 0.12, monitor, 14), this.placeBox(24.6, 12.7, 0.5, 0.12, monitor, 14));
+    this.mug = isoPoint(25.3, 13);
     this.placeBox(26.3, 14, 1, 3, this.boxTexture('iso_sofa', 1, 3, 12, shade(0xe07b39)));
 
     // Plants.
@@ -455,27 +573,30 @@ export class IsoWorldScene extends Phaser.Scene {
     return isoPoint(agent.x / TILE_SIZE, agent.y / TILE_SIZE);
   }
 
-  private reconcile(model: readonly SceneAgent[]): void {
-    const next = new Map(model.map((a) => [a.key, a]));
-    for (const key of this.shown.keys()) {
-      if (!next.has(key)) {
-        this.despawn(key);
-        this.shown.delete(key);
+  /** Plays the cues that take the screen from what it shows to `scene`. */
+  private reconcile(scene: Scene): void {
+    const cues = diffScene(this.shown, scene);
+    const byKey = new Map(scene.agents.map((a) => [a.key, a]));
+    // While past runs load, characters only take their places; the effects are for live events.
+    const live = scene.live;
+    for (const cue of cues) {
+      switch (cue.kind) {
+        case 'spawn': this.spawn(byKey.get(cue.key)!, live && cue.burst); break;
+        case 'walk': this.walk(byKey.get(cue.key)!); break;
+        case 'state': this.setState(cue.key, cue.state, live); break;
+        case 'celebrate': if (live) this.celebrate(cue.key); break;
+        case 'tool': if (live) this.toolCue(cue.key, cue.tool); break;
+        case 'say': if (live) this.say(cue.key, cue.text); break;
+        case 'despawn': this.despawn(cue.key, live); break;
+        case 'mail': if (live) this.mail(cue.from, cue.to); break;
+        case 'youSay': if (live) this.youSay(cue.text); break;
       }
     }
-    for (const agent of model) {
-      const before = this.shown.get(agent.key);
-      if (!before) this.spawn(agent);
-      else if (before.x !== agent.x || before.y !== agent.y) this.walk(agent);
-      if (before?.state !== agent.state) this.setState(agent.key, agent.state);
-      if (agent.toolCue && before?.toolCue?.seq !== agent.toolCue.seq) this.toolCue(agent.key, agent.toolCue.tool);
-      if (agent.chatCue && before?.chatCue?.seq !== agent.chatCue.seq) this.say(agent.key, agent.chatCue.text);
-      this.shown.set(agent.key, agent);
-    }
-    this.focusKey = model.find((a) => a.focused)?.key ?? null;
+    this.shown = scene;
+    this.focusKey = scene.agents.find((a) => a.focused)?.key ?? null;
   }
 
-  private spawn(agent: SceneAgent): void {
+  private spawn(agent: SceneAgent, burst: boolean): void {
     const type = this.textures.exists(`char_${agent.spriteType}`) ? agent.spriteType : 'single';
     const { x, y } = this.toScreen(agent);
     const color = Phaser.Display.Color.HexStringToColor(agent.color).color;
@@ -498,9 +619,15 @@ export class IsoWorldScene extends Phaser.Scene {
       container.setAlpha(0.5);
       nameplate.setVisible(false);
     }
+    // Breathing while standing still.
+    const breathing = this.tweens.add({ targets: sprite, scaleY: SpriteGenerator.SCALE * 1.03, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut', delay: Math.random() * 1400 });
     container.setScale(0);
     this.tweens.add({ targets: container, scale: 1, duration: 350, ease: 'Back.easeOut' });
-    this.agents.set(agent.key, { container, sprite, icon, ring, nameplate, type, bubble: null, walk: null });
+    if (burst) {
+      this.sparkles(x, y - 20, color);
+      this.ringPulse(x, y, color);
+    }
+    this.agents.set(agent.key, { container, sprite, icon, ring, nameplate, breathing, type, resident: agent.resident, bubble: null, walk: null });
   }
 
   private walk(agent: SceneAgent): void {
@@ -526,57 +653,157 @@ export class IsoWorldScene extends Phaser.Scene {
     });
   }
 
-  private setState(key: string, state: SceneState): void {
+  /** New state: its icon (animated), a coloured ring pulse, and a dimmer sprite once finished. */
+  private setState(key: string, state: SceneState, live: boolean): void {
     const view = this.agents.get(key);
     if (!view) return;
     view.icon.setText(STATE_ICON[state]);
     view.sprite.setAlpha(state === 'completed' || state === 'failed' ? 0.75 : 1);
+    if (!live || view.resident) return;
+    const ringColor = STATE_RING[state];
+    if (ringColor !== undefined) this.ringPulse(view.container.x, view.container.y, ringColor);
+    if (state === 'thinking' || state === 'communicating') {
+      this.tweens.add({ targets: view.icon, y: -64, duration: 300, yoyo: true, repeat: 2, hold: 300 });
+    } else if (state === 'acting') {
+      this.tweens.add({ targets: view.sprite, alpha: 0.7, duration: 200, yoyo: true, repeat: 3 });
+    }
+  }
+
+  /** Green sparkles and a soft green flash when an agent finishes its work. */
+  private celebrate(key: string): void {
+    const view = this.agents.get(key);
+    if (!view) return;
+    this.sparkles(view.container.x, view.container.y - 20, 0x2ecc71);
+    this.cameras.main.flash(200, 46, 204, 113);
   }
 
   private toolCue(key: string, tool: string): void {
     const view = this.agents.get(key);
     if (!view) return;
-    const cue = this.add.text(view.container.x, view.container.y - 60, tool, {
-      fontFamily: 'ui-monospace, Menlo, monospace', fontSize: px(11), color: '#ffffff',
-      backgroundColor: '#2d6cdf', padding: { x: 4, y: 2 }, resolution: 2,
-    }).setOrigin(0.5).setDepth(100000);
-    this.tweens.add({ targets: cue, y: cue.y - 24, alpha: 0, delay: 700, duration: 900, onComplete: () => cue.destroy() });
+    const cue = this.add.text(view.container.x, view.container.y - 70, `${TOOL_ICON[tool] ?? '🔧'} ${tool}`, {
+      fontFamily: '-apple-system, "Segoe UI", sans-serif', fontSize: px(11), fontStyle: 'bold', color: '#ffffff',
+      backgroundColor: '#1a1a2edd', padding: { x: 6, y: 3 }, resolution: 2,
+    }).setOrigin(0.5).setDepth(100000).setScale(1.4);
+    this.tweens.add({
+      targets: cue, scale: 1, duration: 150, ease: 'Back.easeOut',
+      onComplete: () => this.tweens.add({ targets: cue, y: cue.y - 28, alpha: 0, duration: 1500, ease: 'Power2', onComplete: () => cue.destroy() }),
+    });
+  }
+
+  /**
+   * A speech bubble above everything, held longer for longer text (3 to 12 seconds), kept inside the
+   * visible map, and following its agent.
+   */
+  private bubble(text: string, border: number, fill: number): Phaser.GameObjects.Container {
+    const body = this.add.text(0, 0, text, {
+      fontFamily: '-apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif', fontSize: px(13), color: '#1a1a1a',
+      lineSpacing: 4, wordWrap: { width: 280 * TEXT, useAdvancedWrap: true }, resolution: 2,
+    }).setOrigin(0.5, 1);
+    const pad = 9;
+    const bg = this.add.graphics();
+    bg.fillStyle(fill, 0.97);
+    bg.lineStyle(2, border, 1);
+    bg.fillRoundedRect(-body.width / 2 - pad, -body.height - pad, body.width + pad * 2, body.height + pad * 2, 10);
+    bg.strokeRoundedRect(-body.width / 2 - pad, -body.height - pad, body.width + pad * 2, body.height + pad * 2, 10);
+    bg.fillStyle(fill, 0.97);
+    bg.fillTriangle(-7, pad - 1, 7, pad - 1, 0, pad + 8);
+    const bubble = this.add.container(0, 0, [bg, body]).setDepth(85000).setAlpha(0);
+    bubble.setData('halfWidth', body.width / 2 + pad);
+    this.tweens.add({ targets: bubble, alpha: 1, duration: 150 });
+    const hold = Phaser.Math.Clamp(text.length * 80, 3000, 12000);
+    this.tweens.add({ targets: bubble, alpha: 0, delay: hold, duration: 250, onComplete: () => bubble.destroy() });
+    return bubble;
+  }
+
+  /** Puts a bubble above (x, y), shifted so it stays inside the visible map. */
+  private placeBubble(bubble: Phaser.GameObjects.Container, x: number, y: number): void {
+    const view = this.cameras.main.worldView;
+    const half = (bubble.getData('halfWidth') as number | undefined) ?? 0;
+    const clampedX = view.width > half * 2 ? Phaser.Math.Clamp(x, view.left + half, view.right - half) : x;
+    bubble.setPosition(clampedX, y - 74);
   }
 
   private say(key: string, text: string): void {
     const view = this.agents.get(key);
     if (!view) return;
     view.bubble?.destroy();
-    const clipped = text.length > 90 ? `${text.slice(0, 90)}…` : text;
-    const body = this.add.text(0, 0, clipped, {
-      fontFamily: '-apple-system, "Segoe UI", sans-serif', fontSize: px(12), color: '#1d2233',
-      wordWrap: { width: 190 * TEXT, useAdvancedWrap: true }, resolution: 2,
-    }).setOrigin(0.5, 1);
-    const pad = 7;
-    const bg = this.add.graphics();
-    bg.fillStyle(0xffffff, 0.96);
-    bg.lineStyle(2, 0x1d2233, 0.25);
-    bg.fillRoundedRect(-body.width / 2 - pad, -body.height - pad, body.width + pad * 2, body.height + pad * 2, 8);
-    bg.strokeRoundedRect(-body.width / 2 - pad, -body.height - pad, body.width + pad * 2, body.height + pad * 2, 8);
-    bg.fillTriangle(-6, pad, 6, pad, 0, pad + 7);
-    const bubble = this.add.container(0, -66, [bg, body]);
-    view.container.add(bubble);
-    view.bubble = bubble;
-    this.tweens.add({
-      targets: bubble, alpha: 0, delay: 5000, duration: 600,
+    const border = Phaser.Display.Color.HexStringToColor(this.colorOf(key)).color;
+    view.bubble = this.bubble(text, border, 0xffffff);
+    this.placeBubble(view.bubble, view.container.x, view.container.y);
+  }
+
+  /** Your prompt, in a yellow bubble over your character. */
+  private youSay(text: string): void {
+    if (!this.player) return;
+    this.player.bubble?.destroy();
+    this.player.bubble = this.bubble(text, 0xf9a825, 0xfff9c4);
+    this.placeBubble(this.player.bubble, this.player.container.x, this.player.container.y);
+  }
+
+  /** An envelope flying in an arc from one agent to another. */
+  private mail(from: string, to: string): void {
+    const a = this.agents.get(from)?.container;
+    const b = this.agents.get(to)?.container;
+    if (!a || !b) return;
+    const envelope = this.add.text(a.x, a.y - 40, '✉️', { fontSize: px(16), resolution: 2 }).setOrigin(0.5).setDepth(95000);
+    const startX = a.x;
+    const startY = a.y - 40;
+    const lift = Math.min(120, Math.hypot(b.x - a.x, b.y - a.y) / 2);
+    this.tweens.addCounter({
+      from: 0, to: 1, duration: 900, ease: 'Sine.easeInOut',
+      onUpdate: (tween) => {
+        const t = tween.getValue() ?? 0;
+        envelope.setPosition(startX + (b.x - startX) * t, startY + (b.y - 40 - startY) * t - Math.sin(t * Math.PI) * lift);
+      },
       onComplete: () => {
-        if (view.bubble === bubble) view.bubble = null;
-        bubble.destroy();
+        this.sparkles(envelope.x, envelope.y, 0xffd700);
+        envelope.destroy();
       },
     });
   }
 
-  private despawn(key: string): void {
+  /** Leaving: three flashes, a sparkle burst in its colour, then it shrinks away upward. */
+  private despawn(key: string, live: boolean): void {
     const view = this.agents.get(key);
     if (!view) return;
     this.agents.delete(key);
     view.walk?.stop();
-    this.tweens.add({ targets: view.container, alpha: 0, scale: 0.6, duration: 400, onComplete: () => view.container.destroy() });
+    view.breathing.stop();
     view.nameplate.destroy();
+    view.bubble?.destroy();
+    if (!live || view.resident) {
+      view.container.destroy();
+      return;
+    }
+    this.tweens.add({ targets: view.sprite, alpha: 0.3, duration: 100, yoyo: true, repeat: 2 });
+    this.time.delayedCall(300, () => {
+      const color = Phaser.Display.Color.HexStringToColor(this.colorOf(key)).color;
+      this.sparkles(view.container.x, view.container.y - 20, color);
+      this.tweens.add({
+        targets: view.container, scale: 0, alpha: 0, y: view.container.y - 15, duration: 350, ease: 'Back.easeIn',
+        onComplete: () => view.container.destroy(),
+      });
+    });
+  }
+
+  private colorOf(key: string): string {
+    return this.shown.agents.find((a) => a.key === key)?.color ?? '#ffffff';
+  }
+
+  private sparkles(x: number, y: number, color: number): void {
+    for (let i = 0; i < 10; i++) {
+      const px0 = x + Phaser.Math.Between(-18, 18);
+      const py0 = y + Phaser.Math.Between(-18, 6);
+      const particle = this.add.circle(px0, py0, Phaser.Math.Between(2, 4), color, 0.85).setDepth(96000);
+      this.tweens.add({
+        targets: particle, x: px0 + Phaser.Math.Between(-28, 28), y: py0 + Phaser.Math.Between(-40, -12),
+        alpha: 0, scale: 0, duration: Phaser.Math.Between(400, 700), ease: 'Power2', onComplete: () => particle.destroy(),
+      });
+    }
+  }
+
+  private ringPulse(x: number, y: number, color: number): void {
+    const ring = this.add.ellipse(x, y, 20, 10).setStrokeStyle(3, color, 0.9).setDepth(y + 4);
+    this.tweens.add({ targets: ring, scale: 4, alpha: 0, duration: 600, ease: 'Power2', onComplete: () => ring.destroy() });
   }
 }
