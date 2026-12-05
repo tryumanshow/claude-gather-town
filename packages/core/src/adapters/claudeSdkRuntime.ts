@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
 import type { ModelAuth } from '@theater/protocol';
 import { query } from '@anthropic-ai/claude-agent-sdk';
@@ -59,8 +60,9 @@ export function buildRuntimeEnv(config: ClaudeSdkRuntimeConfig, host: NodeJS.Pro
 export class ClaudeSdkRuntime implements AgentRuntime {
   constructor(private readonly config: ClaudeSdkRuntimeConfig) {}
 
-  async *run({ prompt, cwd, maxTurns, maxUsd, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
-    const mapper = new SdkEventMapper();
+  async *run({ prompt, cwd, maxTurns, maxUsd, model, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
+    // Claude Code reports paths under the resolved cwd (on macOS /var is /private/var).
+    const mapper = new SdkEventMapper([cwd, realpathSync(cwd)]);
     const controller = new AbortController();
     const onAbort = (): void => controller.abort();
     signal.addEventListener('abort', onAbort, { once: true });
@@ -84,7 +86,7 @@ export class ClaudeSdkRuntime implements AgentRuntime {
 
     const options: Options = {
       cwd,
-      model: this.config.model,
+      model: model ?? this.config.model,
       maxTurns,
       maxBudgetUsd: maxUsd,
       abortController: controller,

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PermissionDecision, RunMode } from './events.js';
+import { Model, PermissionDecision, RunMode } from './events.js';
 
 /** Requests from the renderer to the core. Each carries a commandId so a retry is applied once. */
 export const Command = z.discriminatedUnion('kind', [
@@ -8,6 +8,7 @@ export const Command = z.discriminatedUnion('kind', [
     prompt: z.string().min(1),
     mode: RunMode,
     workspacePath: z.string().min(1),
+    model: Model.optional(),
   }),
   z.strictObject({
     kind: z.literal('cancel_run'),

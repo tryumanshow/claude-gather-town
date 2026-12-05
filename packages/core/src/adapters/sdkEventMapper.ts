@@ -38,6 +38,9 @@ function resultText(content: unknown): string {
  * from inside it carry that id as `parent_tool_use_id`.
  */
 export class SdkEventMapper {
+  /** `roots`: the run's workspace, under each name it goes by; summaries show paths relative to it. */
+  constructor(private readonly roots: readonly string[] = []) {}
+
   /** SDK task_id → spawning tool_use id, so hook calls from a subagent resolve to the right agent. */
   private readonly taskToAgent = new Map<string, string>();
   /** Delegation calls seen, and the subagents already reported finished, so each ends exactly once. */
@@ -85,7 +88,7 @@ export class SdkEventMapper {
             agentId,
             toolUseId: block.id,
             tool: block.name,
-            summary: summarizeTool(block.name, input),
+            summary: summarizeTool(block.name, input, this.roots),
             ...(filePath ? { filePath } : {}),
           });
         }

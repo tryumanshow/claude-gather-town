@@ -185,3 +185,9 @@
   - API 오류(지원 안 되는 모델 등)가 `run_completed` 로 기록되던 버그 → `run_failed` 로
   - 새 Claude Code 가 cron·monitor·세션 간 메시지 같은 도구를 늘렸고, 네이티브 빌드는 Grep/Glob 을 기본으로 빼서 읽기 run 이 Bash 로 검색하려 함 → 도구를 허용 목록(`RUN_TOOLS`)으로 바꿈
 - [x] 검증: 단위 테스트 전부, e2e 11개, 실제 API smoke (Fable 5.2 와 기본 모델 둘 다), 실제 앱 run (Fable 5.2), 패키징된 앱의 Claude Code 바이너리 실행과 fuse 확인
+
+## 개선
+
+- [x] 도구 요약의 경로를 작업 폴더 기준으로 표시 (`/private/var/.../src/a.ts` → `src/a.ts`). 정책은 절대 경로 그대로
+- [x] run 마다 모델 선택 (Fable 5.2 기본, Opus 5.5, Sonnet 5.5, Haiku 5.5). 목록은 protocol enum 이라 그 밖의 값은 main 이 거절. 마지막 선택은 기억. 헤더에 run 의 모델 표시. 네 모델 전부 실제 API smoke 통과
+- [-] 서브에이전트 진행 이벤트(`task_progress`): 요약 옵션 없이는 이미 받는 도구 정보와 겹치고, 요약 옵션을 켜면 요약마다 모델 호출 비용이 들어서 하지 않음

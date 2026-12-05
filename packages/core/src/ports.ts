@@ -19,6 +19,8 @@ export interface AgentRunParams {
   cwd: string;
   maxTurns: number;
   maxUsd: number;
+  /** Model for this run; the runtime's own default when absent. */
+  model?: string;
   gate: ToolGate;
   signal: AbortSignal;
 }

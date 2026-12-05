@@ -15,7 +15,7 @@ Nothing on screen is simulated. The picture is a projection of the run's recorde
 - macOS, Windows or Linux. Write runs need `git` on PATH and a folder that is a git repository.
 - Model credentials, one of: an Anthropic API key, Amazon Bedrock, or Google Vertex AI. They are stored encrypted with the OS keychain (Electron `safeStorage`). Claude.ai subscription login is not supported.
 - No separate Node.js or Claude Code install: the app ships Claude Code for its platform.
-- Any model the bundled Claude Code supports; tested on Claude Fable 5.2. `GATHER_MODEL=<model id>` picks one when launching from source.
+- Each run picks a model in the command bar: Fable 5.2 (the default), Opus 5.5, Sonnet 5.5 or Haiku 5.5. Every one is checked against the bundled Claude Code in the real-API tests.
 
 ## Develop
 

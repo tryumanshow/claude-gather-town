@@ -14,9 +14,22 @@ export function toolCommand(input: Record<string, unknown>): string | undefined 
 
 const MAX_DETAIL = 80;
 
-/** One-line human summary, e.g. `Edit: src/app.ts` or `Bash: npm test`. */
-export function summarizeTool(tool: string, input: Record<string, unknown>): string {
-  const detail = toolPath(input) ?? toolCommand(input) ?? input.pattern ?? input.query ?? input.url;
+/** `path` relative to the first root it is inside (`.` for the root itself); otherwise unchanged. */
+function relativeTo(path: string, roots: readonly string[]): string {
+  for (const root of roots) {
+    if (path === root) return '.';
+    if (path.startsWith(`${root}/`)) return path.slice(root.length + 1);
+  }
+  return path;
+}
+
+/**
+ * One-line human summary, e.g. `Edit: src/app.ts` or `Bash: npm test`. A path inside one of
+ * `roots` (the run's workspace, under each name it goes by) is shown relative to it.
+ */
+export function summarizeTool(tool: string, input: Record<string, unknown>, roots: readonly string[] = []): string {
+  const path = toolPath(input);
+  const detail = path !== undefined ? relativeTo(path, roots) : toolCommand(input) ?? input.pattern ?? input.query ?? input.url;
   if (typeof detail !== 'string' || detail.length === 0) return tool;
   const clipped = detail.length > MAX_DETAIL ? `${detail.slice(0, MAX_DETAIL)}…` : detail;
   return `${tool}: ${clipped}`;

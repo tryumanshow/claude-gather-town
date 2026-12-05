@@ -21,6 +21,10 @@ export type Budget = z.infer<typeof Budget>;
 export const RunMode = z.enum(['read', 'write']);
 export type RunMode = z.infer<typeof RunMode>;
 
+/** Models a run may pick. Each is checked against the Claude Code the app ships (sdk.smoke.test.ts). */
+export const Model = z.enum(['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
+export type Model = z.infer<typeof Model>;
+
 export const RunFailureReason = z.enum(['error', 'budget', 'timeout', 'cancelled']);
 export type RunFailureReason = z.infer<typeof RunFailureReason>;
 
@@ -36,6 +40,8 @@ export const DomainEvent = z.discriminatedUnion('kind', [
     /** Directory the agent runs in; a dedicated worktree for write runs. */
     cwd: z.string(),
     budget: Budget,
+    /** Absent when the run used Claude Code's default model. */
+    model: Model.optional(),
   }),
   z.strictObject({
     kind: z.literal('agent_message'),

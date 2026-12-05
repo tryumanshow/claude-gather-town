@@ -1,4 +1,4 @@
-import type { Budget, DomainEvent, EventEnvelope, PermissionDecision, RunFailureReason, RunMode } from '@theater/protocol';
+import type { Budget, DomainEvent, EventEnvelope, Model, PermissionDecision, RunFailureReason, RunMode } from '@theater/protocol';
 import { TERMINAL_EVENT_KINDS } from '@theater/protocol';
 import type { PolicyRule } from '../domain/permissionPolicy.js';
 import { evaluatePolicy } from '../domain/permissionPolicy.js';
@@ -22,6 +22,7 @@ export interface StartRunInput {
   prompt: string;
   mode: RunMode;
   workspacePath: string;
+  model?: Model;
 }
 
 interface Failure {
@@ -79,6 +80,7 @@ export class RunService {
       workspacePath: input.workspacePath,
       cwd,
       budget: this.deps.budget,
+      ...(input.model ? { model: input.model } : {}),
     });
 
     const controller = new AbortController();
@@ -172,7 +174,7 @@ export class RunService {
 
     try {
       const gate = this.makeGate(runId, input.mode, cwd, signal);
-      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, gate, signal };
+      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, model: input.model, gate, signal };
       for await (const event of runtime.run(params)) {
         if (currentFailure()) break;
         if (event.kind === 'finished') {
@@ -226,7 +228,7 @@ export class RunService {
       }
 
       if (signal.aborted) return 'deny';
-      this.record(runId, { kind: 'permission_requested', requestId, agentId, tool, summary: summarizeTool(tool, input) });
+      this.record(runId, { kind: 'permission_requested', requestId, agentId, tool, summary: summarizeTool(tool, input, [cwd]) });
       return this.waitForUser(runId, requestId);
     };
   }

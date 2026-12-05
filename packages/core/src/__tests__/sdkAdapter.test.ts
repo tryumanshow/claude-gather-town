@@ -74,6 +74,13 @@ describe('SdkEventMapper', () => {
     expect(event?.kind === 'tool_result' && event.preview.length).toBe(501);
   });
 
+  it('shows paths inside the workspace relative to it, and keeps the absolute path for the policy', () => {
+    const [event] = new SdkEventMapper(['/work/repo']).map(assistant([
+      { type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: '/work/repo/src/config.ts' } },
+    ]));
+    expect(event).toMatchObject({ summary: 'Read: src/config.ts', filePath: '/work/repo/src/config.ts' });
+  });
+
   it('ends a successful result with usage and the final summary', () => {
     expect(new SdkEventMapper().map(result({ subtype: 'success', result: ' Done. ' }))).toEqual([
       { kind: 'usage_updated', turns: 3, costUsd: 0.12 },

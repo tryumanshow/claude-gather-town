@@ -1,23 +1,34 @@
 import { useState } from 'react';
 import type { RunMode } from '@theater/protocol';
+import { Model } from '@theater/protocol';
+import { DEFAULT_MODEL, MODEL_HINT, MODEL_LABEL } from '../ui/models.ts';
 import { button, color } from '../ui/theme.ts';
 
 interface Props {
   disabled: boolean;
   /** Why the input is disabled, shown as the placeholder. */
   disabledReason?: string;
-  onSubmit: (prompt: string, mode: RunMode) => void;
+  onSubmit: (prompt: string, mode: RunMode, model: Model) => void;
+}
+
+const MODEL_KEY = 'gather.model';
+
+/** The model picked last time, if it is still one the app offers. */
+function savedModel(): Model {
+  const parsed = Model.safeParse(localStorage.getItem(MODEL_KEY));
+  return parsed.success ? parsed.data : DEFAULT_MODEL;
 }
 
 /** Where the user asks for work. Read-only runs touch nothing; write runs work in their own worktree. */
 export function CommandInput({ disabled, disabledReason, onSubmit }: Props) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState<RunMode>('read');
+  const [model, setModel] = useState<Model>(savedModel);
 
   const submit = () => {
     const prompt = text.trim();
     if (!prompt || disabled) return;
-    onSubmit(prompt, mode);
+    onSubmit(prompt, mode, model);
     setText('');
   };
 
@@ -41,6 +52,19 @@ export function CommandInput({ disabled, disabledReason, onSubmit }: Props) {
           </button>
         ))}
       </div>
+      <select
+        aria-label="Model"
+        value={model}
+        title={MODEL_HINT[model]}
+        onChange={(e) => {
+          const next = Model.parse(e.target.value);
+          setModel(next);
+          localStorage.setItem(MODEL_KEY, next);
+        }}
+        style={{ padding: '0 8px', background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, fontSize: 13 }}
+      >
+        {Model.options.map((m) => <option key={m} value={m}>{MODEL_LABEL[m]}</option>)}
+      </select>
       <input
         aria-label="Prompt"
         value={text}

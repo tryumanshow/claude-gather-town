@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Model } from '@theater/protocol';
 import { describe, expect, it } from 'vitest';
 import { ClaudeSdkRuntime } from '../adapters/claudeSdkRuntime.js';
 import { GitWorkspaces } from '../adapters/gitWorkspaces.js';
@@ -84,5 +85,16 @@ describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'tool_used', agentId: subagentId, tool: 'Read' }));
     // Hook gate: reading outside the workspace asks, and the prompt names the subagent, not the lead.
     expect(events).toContainEqual(expect.objectContaining({ kind: 'permission_requested', agentId: subagentId, tool: 'Read' }));
+  });
+
+  // The picker offers these; each must work with the Claude Code the app ships.
+  it.each(Model.options)('runs on %s', async (model) => {
+    const root = mkdtempSync(join(tmpdir(), 'gather-model-'));
+    const repo = join(root, 'repo');
+    execFileSync('git', ['init', '-q', repo]);
+    const { service, store } = smokeService(root, { maxTurns: 2, maxUsd: 0.25, timeoutMs: 90_000 });
+    const { runId, done } = await service.start({ prompt: 'Reply with the single word: ok', mode: 'read', workspacePath: repo, model });
+    await done;
+    expect(store.read(runId, 0).at(-1)?.event).toMatchObject({ kind: 'run_completed' });
   });
 });

@@ -96,7 +96,7 @@ jobs:
         run: npm run test:e2e -w @theater/desktop -- e2e/live.spec.ts
       # The newest model needs a recent Claude Code; this catches an SDK that falls behind.
       - name: Claude Agent SDK smoke on Fable 5.2
-        run: npx vitest run src/__tests__/sdk.smoke.test.ts
+        run: npx vitest run src/__tests__/sdk.smoke.test.ts -t gate
         working-directory: packages/core
         env:
           CLAUDE_MODEL: claude-fable-5-2

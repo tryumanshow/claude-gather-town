@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AuthStatus, ModelAuth, RunMode } from '@theater/protocol';
+import type { AuthStatus, Model, ModelAuth, RunMode } from '@theater/protocol';
 import { PhaserGame } from './PhaserGame.tsx';
 import { AgentList } from './components/AgentList.tsx';
 import { CommandInput } from './components/CommandInput.tsx';
@@ -90,7 +90,7 @@ export default function App() {
       <CommandInput
         disabled={!workspace || busy}
         disabledReason={!workspace ? 'Pick a workspace first' : 'A run is in progress'}
-        onSubmit={(text: string, mode: RunMode) => workspace && void send({ kind: 'start_run', prompt: text, mode, workspacePath: workspace })}
+        onSubmit={(text: string, mode: RunMode, model: Model) => workspace && void send({ kind: 'start_run', prompt: text, mode, workspacePath: workspace, model })}
       />
       <PermissionDialog
         request={prompt}

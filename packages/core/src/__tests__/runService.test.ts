@@ -25,6 +25,21 @@ describe('RunService — golden path', () => {
     expect(service.isActive(runId)).toBe(false);
   });
 
+  it('records the chosen model and hands it to the runtime', async () => {
+    let seenModel: string | undefined;
+    const runtime: AgentRuntime = {
+      async *run(params): AsyncIterable<RuntimeEvent> {
+        seenModel = params.model;
+        yield { kind: 'finished', summary: 'ok' };
+      },
+    };
+    const { service, store } = makeService(runtime);
+    const { runId, done } = await service.start({ ...start, model: 'claude-fable-5-2' });
+    await done;
+    expect(store.read(runId, 0)[0]?.event).toMatchObject({ kind: 'run_started', model: 'claude-fable-5-2' });
+    expect(seenModel).toBe('claude-fable-5-2');
+  });
+
   it('pushes every recorded event to listeners in order', async () => {
     const { service, store, seen } = makeService([{ kind: 'finished', summary: 'ok' }]);
     const { runId, done } = await service.start(start);

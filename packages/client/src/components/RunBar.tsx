@@ -1,5 +1,6 @@
 import type { RunView } from '../world/worldState.ts';
 import { button, color } from '../ui/theme.ts';
+import { MODEL_LABEL } from '../ui/models.ts';
 
 interface Props {
   workspace: string | null;
@@ -25,7 +26,7 @@ export function RunBar({ workspace, run, onPickWorkspace, onCancel, onResolve }:
             {run.status}{run.failure ? ` (${run.failure.reason})` : ''}
           </span>
           <span style={{ color: color.muted }}>
-            {run.usage.turns}/{run.budget.maxTurns} turns · ${run.usage.costUsd.toFixed(2)}/${run.budget.maxUsd.toFixed(2)}
+            {run.model ? `${MODEL_LABEL[run.model]} · ` : ''}{run.usage.turns}/{run.budget.maxTurns} turns · ${run.usage.costUsd.toFixed(2)}/${run.budget.maxUsd.toFixed(2)}
           </span>
           <span style={{ flex: 1, color: color.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{run.prompt}</span>
           {run.status === 'running' && <button onClick={() => onCancel(run.runId)} style={button(color.error)}>Cancel</button>}

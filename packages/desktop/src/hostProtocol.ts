@@ -31,6 +31,7 @@ export const MainToHost = z.discriminatedUnion('type', [
       cwd: z.string(),
       maxTurns: z.number().int().positive(),
       maxUsd: z.number().positive(),
+      model: z.string().optional(),
     }),
   }),
   z.strictObject({ type: z.literal('gate_reply'), id: z.number().int(), decision: PermissionDecision }),

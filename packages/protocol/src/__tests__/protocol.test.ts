@@ -49,6 +49,12 @@ describe('parseCommandEnvelope', () => {
     expect(r.ok).toBe(true);
   });
 
+  it('accepts a start_run for a model the app offers, and rejects any other model', () => {
+    const run = (model: string) => ({ commandId: id, command: { kind: 'start_run', prompt: 'x', mode: 'read', workspacePath: '/r', model } });
+    expect(parseCommandEnvelope(run('claude-fable-5-2')).ok).toBe(true);
+    expect(parseCommandEnvelope(run('claude-made-up-1')).ok).toBe(false);
+  });
+
   it('rejects a command without a uuid commandId', () => {
     expect(parseCommandEnvelope({ commandId: 'abc', command: { kind: 'cancel_run', runId: 'r' } }).ok).toBe(false);
   });

@@ -1,4 +1,4 @@
-import type { Budget, DomainEvent, EventEnvelope, RunFailureReason, RunMode } from '@theater/protocol';
+import type { Budget, DomainEvent, EventEnvelope, Model, RunFailureReason, RunMode } from '@theater/protocol';
 
 /**
  * The renderer's whole view of the world, derived only from recorded events.
@@ -36,6 +36,7 @@ export interface RunView {
   mode: RunMode;
   workspacePath: string;
   budget: Budget;
+  model: Model | null;
   startedAt: string;
   status: RunStatus;
   summary: string | null;
@@ -149,7 +150,7 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
         runs: {
           ...state.runs,
           [runId]: {
-            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget,
+            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget, model: event.model ?? null,
             startedAt: at, status: 'running', summary: null, failure: null, usage: { turns: 0, costUsd: 0 }, resolution: null,
           },
         },
