@@ -54,6 +54,30 @@ export function continuation(state: WorldState, workspace: string): string | nul
   return null;
 }
 
+/** The newest file a tool of the focused run touched, with the seq of that call. */
+export function latestTouchedFile(state: WorldState): { path: string; seq: number } | null {
+  const run = focusRun(state);
+  if (!run) return null;
+  let latest: { path: string; seq: number } | null = null;
+  for (const agent of Object.values(state.agents)) {
+    const tool = agent.lastTool;
+    if (agent.runId === run.runId && tool?.filePath && (!latest || tool.seq > latest.seq)) latest = { path: tool.filePath, seq: tool.seq };
+  }
+  return latest;
+}
+
+/** The folder the file viewer shows: the focused write run's worktree when it is of this workspace, else the workspace. */
+export function viewerRoot(state: WorldState, workspace: string | null): string | null {
+  const run = focusRun(state);
+  if (run && run.mode === 'write' && run.workspacePath === workspace) return run.cwd;
+  return workspace;
+}
+
+/** The last part of a folder or file path, either separator. */
+export function folderName(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
+}
+
 export const DEFAULT_SPLIT = 0.6;
 
 /** The map's share of the window width, kept between 25% and 85%. */

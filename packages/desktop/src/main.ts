@@ -14,6 +14,8 @@ import type { RuntimeSpec } from './hostProtocol.js';
 import { CH } from './ipcContract.js';
 import { SecretStore } from './secretStore.js';
 import { UtilityProcessRuntime } from './utilityRuntime.js';
+import { ensureGitRepository, listFolder, readTextFile } from './workspaceFiles.js';
+import { WorkspaceRegistry } from './workspaceRegistry.js';
 
 const DEFAULT_BUDGET = { maxTurns: 40, maxUsd: 5, timeoutMs: 30 * 60_000 };
 const PERMISSION_TIMEOUT_MS = 5 * 60_000;
@@ -98,7 +100,8 @@ async function main(): Promise<void> {
     return { kind: 'sdk', auth, configDir: join(userData, 'claude-config'), model: process.env.GATHER_MODEL || undefined };
   };
 
-  const workspaces = new GitWorkspaces(join(userData, 'worktrees'));
+  const worktreesDir = join(userData, 'worktrees');
+  const workspaces = new GitWorkspaces(worktreesDir);
   const runs = new RunService({
     runtime: new UtilityProcessRuntime(join(__dirname, 'agentHost.cjs'), resolveSpec),
     store,
@@ -132,6 +135,7 @@ async function main(): Promise<void> {
 
   // Folders the user picked in the OS dialog; the terminal may only open inside one of these.
   const pickedWorkspaces = new Set<string>();
+  const registry = new WorkspaceRegistry(join(userData, 'workspaces.json'));
   const pty = startPtyHost(send);
 
   const isPicked = (path: unknown): boolean =>
@@ -150,11 +154,41 @@ async function main(): Promise<void> {
     secrets.save(ModelAuth.parse(auth));
     return secrets.status();
   });
+  const usePicked = (folder: string): string => {
+    pickedWorkspaces.add(folder);
+    registry.remember(folder);
+    return folder;
+  };
   handle(CH.pickWorkspace, async () => {
     const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
     const picked = result.canceled ? null : (result.filePaths[0] ?? null);
-    if (picked) pickedWorkspaces.add(picked);
-    return picked;
+    return picked ? usePicked(picked) : null;
+  });
+  handle(CH.newWorkspace, async () => {
+    const result = await dialog.showOpenDialog(window, {
+      title: 'Choose or create a folder for a new project',
+      buttonLabel: 'Start here',
+      properties: ['openDirectory', 'createDirectory', 'promptToCreate'],
+    });
+    const picked = result.canceled ? null : (result.filePaths[0] ?? null);
+    if (!picked) return null;
+    mkdirSync(picked, { recursive: true });
+    ensureGitRepository(picked);
+    return usePicked(picked);
+  });
+  handle(CH.recentWorkspaces, () => registry.recent());
+  // Only a folder the user picked in the OS dialog before; the renderer cannot add one.
+  handle(CH.openRecentWorkspace, (path) => (typeof path === 'string' && registry.isRemembered(path) ? usePicked(path) : null));
+  // The file viewer reads inside picked folders and the runs' own worktrees, nowhere else.
+  const mayRead = (path: unknown): path is string =>
+    typeof path === 'string' && (isPicked(path) || workspaces.isInside(worktreesDir, path));
+  handle(CH.listFiles, (dir) => {
+    if (!mayRead(dir)) throw new Error('Files can only be listed inside a workspace you picked.');
+    return listFolder(dir);
+  });
+  handle(CH.readFile, (path) => {
+    if (!mayRead(path)) throw new Error('Files can only be read inside a workspace you picked.');
+    return readTextFile(path);
   });
   handle(CH.termOpen, (cwd, cols, rows) => {
     if (!isPicked(cwd)) {

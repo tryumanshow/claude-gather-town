@@ -45,6 +45,12 @@ export async function setUp(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: /Pick a workspace/ })).toBeVisible();
 }
 
+/** Opens the workspace menu and picks Open folder… (the OS dialog, stubbed by `stubFolderDialog`). */
+export async function openFolder(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /Pick a workspace|📁/ }).first().click();
+  await page.getByRole('menuitem', { name: 'Open folder…' }).click();
+}
+
 /** Makes the OS folder dialog return `folder`, as if the user picked it. */
 export async function stubFolderDialog(app: ElectronApplication, folder: string): Promise<void> {
   await app.evaluate(({ dialog }, picked) => {

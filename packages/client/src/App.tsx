@@ -6,6 +6,8 @@ import { TaskBoard } from './components/TaskBoard.tsx';
 import { TeamPanel } from './components/TeamPanel.tsx';
 import { CommandInput } from './components/CommandInput.tsx';
 import { HelpOverlay } from './components/HelpOverlay.tsx';
+import { IDEView } from './components/IDEView.tsx';
+import { WorkspaceMenu } from './components/WorkspaceMenu.tsx';
 import { ReplayBar } from './components/ReplayBar.tsx';
 import { QuestionDialog } from './components/QuestionDialog.tsx';
 import { PermissionDialog } from './components/PermissionDialog.tsx';
@@ -14,7 +16,7 @@ import { RunLog } from './components/RunLog.tsx';
 import { SetupScreen } from './components/SetupScreen.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
 import { nextDelay, runChoices } from './ui/replay.ts';
-import { DEFAULT_SPLIT, clampSplit, continuation, isTyping, promptHistory, windowTitle } from './ui/controls.ts';
+import { DEFAULT_SPLIT, clampSplit, continuation, folderName, isTyping, latestTouchedFile, promptHistory, viewerRoot, windowTitle } from './ui/controls.ts';
 import { button, color } from './ui/theme.ts';
 import { useWorld } from './ui/useWorld.ts';
 import { publishScene } from './world/sceneFeed.ts';
@@ -26,6 +28,7 @@ const api = window.gather;
 const store = new WorldStore(api);
 
 const SPLIT_KEY = 'gather.split';
+const SCREEN_KEY = 'gather.screen';
 const PANEL_KEY = 'gather.panelOpen';
 const TERMINAL_KEY = 'gather.terminalHeight';
 
@@ -59,6 +62,7 @@ export default function App() {
   /** Set by New session: the next prompt starts a new conversation instead of continuing. */
   const [freshSession, setFreshSession] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [screen, setScreen] = useState<'office' | 'ide'>(() => (localStorage.getItem(SCREEN_KEY) === 'ide' ? 'ide' : 'office'));
   const [split, setSplit] = useState(() => clampSplit(savedNumber(SPLIT_KEY, DEFAULT_SPLIT)));
   const [panelOpen, setPanelOpen] = useState(() => localStorage.getItem(PANEL_KEY) !== 'false');
   const [terminalHeight, setTerminalHeight] = useState(() => savedNumber(TERMINAL_KEY, 260));
@@ -147,6 +151,7 @@ export default function App() {
     [shown, run],
   );
   const liveRun = focusRun(world);
+  const ideRoot = viewerRoot(shown, workspace);
   const prompt = Object.values(world.permissions)[0] ?? null;
   const question = Object.values(world.questions)[0] ?? null;
 
@@ -174,9 +179,21 @@ export default function App() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: color.bg, color: color.text }}>
       <RunBar
-        workspace={workspace}
         run={run}
-        onPickWorkspace={() => void pickWorkspace()}
+        workspaceControl={
+          <WorkspaceMenu
+            workspace={workspace}
+            recent={() => api.recentWorkspaces()}
+            onPick={() => void pickWorkspace()}
+            onNew={() => void api.newWorkspace().then((picked) => picked && setWorkspace(picked))}
+            onOpenRecent={(path) => void api.openRecentWorkspace(path).then((picked) => picked && setWorkspace(picked))}
+          />
+        }
+        screen={screen}
+        onScreen={(next) => {
+          setScreen(next);
+          localStorage.setItem(SCREEN_KEY, next);
+        }}
         onCancel={(runId) => void send({ kind: 'cancel_run', runId })}
         onResolve={(runId, action) => void send({ kind: 'merge_run', runId, action })}
         onSettings={() => setEditingAuth(true)}
@@ -196,12 +213,16 @@ export default function App() {
       {error && <div role="alert" style={{ padding: '6px 12px', background: '#3a1020', color: color.error, fontSize: 12 }}>{error}</div>}
       <div ref={body} style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         <div style={{ width: panelOpen ? `${split * 100}%` : '100%', minWidth: 0, position: 'relative' }}>
-          <PhaserGame />
+          <div style={{ position: 'absolute', inset: 0, visibility: screen === 'office' ? 'visible' : 'hidden' }}>
+            <PhaserGame />
+          </div>
+          {screen === 'ide' && ideRoot && <div style={{ position: 'absolute', inset: 0 }}><IDEView api={api} root={ideRoot} title={ideRoot === workspace || !workspace ? undefined : `${folderName(workspace)} · run worktree`} touched={latestTouchedFile(shown)} /></div>}
+          {screen === 'ide' && !ideRoot && <p style={{ padding: 16, color: color.muted }}>Pick a workspace to browse its files.</p>}
           <button
             onClick={togglePanel}
             aria-label={panelOpen ? 'Hide panel' : 'Show panel'}
             title={panelOpen ? 'Hide panel' : 'Show panel'}
-            style={{ position: 'absolute', top: 8, right: 8, ...button(color.muted), background: color.panel }}
+            style={{ position: 'absolute', bottom: 8, right: 8, zIndex: 5, ...button(color.muted), background: color.panel }}
           >
             {panelOpen ? '›' : '‹'}
           </button>

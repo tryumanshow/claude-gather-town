@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { launch, makeRepo, setUp, stubFolderDialog, tempDir } from './helpers.ts';
+import { launch, makeRepo, setUp, stubFolderDialog, tempDir, openFolder } from './helpers.ts';
 
 /** Controls the original app had: the prompt box, credentials, help, title, and layout. */
 
@@ -11,7 +11,7 @@ async function ready(): Promise<Awaited<ReturnType<typeof launch>>> {
   const launched = await launch(quickRun);
   await setUp(launched.page);
   await stubFolderDialog(launched.app, makeRepo());
-  await launched.page.getByRole('button', { name: /Pick a workspace/ }).click();
+  await openFolder(launched.page);
   return launched;
 }
 
@@ -25,7 +25,7 @@ test.describe('controls', () => {
     ]);
     await setUp(page);
     await stubFolderDialog(app, makeRepo());
-    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    await openFolder(page);
     const prompt = page.getByLabel('Prompt');
     for (const text of ['first task', 'second task']) {
       await prompt.fill(text);
@@ -63,7 +63,7 @@ test.describe('controls', () => {
     ]);
     await setUp(page);
     await stubFolderDialog(app, makeRepo());
-    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    await openFolder(page);
     await page.getByLabel('Prompt').fill('build the login page');
     await page.getByLabel('Prompt').press('Enter');
     const board = page.getByTestId('task-board');
@@ -78,7 +78,7 @@ test.describe('controls', () => {
     const { app, page } = await launch([{ kind: 'ask', agentId: 'lead', questions: [question] }, { kind: 'finished', summary: 'Done.' }]);
     await setUp(page);
     await stubFolderDialog(app, makeRepo());
-    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    await openFolder(page);
     await page.getByLabel('Prompt').fill('set up storage');
     await page.getByLabel('Prompt').press('Enter');
 
@@ -130,7 +130,7 @@ test.describe('controls', () => {
     const { app, page } = await launch([{ kind: 'agent_message', agentId: 'lead', text: 'Working on it.' }, { kind: 'hang' }]);
     await setUp(page);
     await stubFolderDialog(app, makeRepo());
-    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    await openFolder(page);
     const prompt = page.getByLabel('Prompt');
     await prompt.fill('start something');
     await prompt.press('Enter');
@@ -149,7 +149,7 @@ test.describe('controls', () => {
     const { app, page } = await launch([{ kind: 'session_opened', sessionId: 'session-1' }, { kind: 'finished', summary: 'Done.' }]);
     await setUp(page);
     await stubFolderDialog(app, makeRepo());
-    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    await openFolder(page);
     const prompt = page.getByLabel('Prompt');
     await expect(page.getByTestId('session')).toHaveText('New conversation');
 

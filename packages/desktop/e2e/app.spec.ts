@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
-import { MAIN_JS, MOCK_KEYCHAIN, launch, listeners, makeRepo, pick, processTree, runToEnd, setUp, stubFolderDialog, tempDir } from './helpers.ts';
+import { MAIN_JS, MOCK_KEYCHAIN, launch, listeners, makeRepo, pick, processTree, runToEnd, setUp, stubFolderDialog, tempDir, openFolder } from './helpers.ts';
 
 test.describe('boundary', () => {
   test('the renderer gets only window.gather, with no Node access', async () => {
@@ -142,7 +142,7 @@ test.describe('ui', () => {
     page.on('pageerror', (e) => pageErrors.push(e.message));
     await setUp(page);
     await stubFolderDialog(app, repo);
-    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    await openFolder(page);
 
     await page.getByRole('radio', { name: 'Write' }).click();
     await page.getByLabel('Prompt').fill('Update the README');

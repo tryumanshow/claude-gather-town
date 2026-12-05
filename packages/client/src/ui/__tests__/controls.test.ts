@@ -1,7 +1,7 @@
 import type { DomainEvent, EventEnvelope } from '@theater/protocol';
 import { describe, expect, it } from 'vitest';
 import { project } from '../../world/worldState.ts';
-import { clampSplit, continuation, followsBottom, historyStep, promptHistory, windowTitle } from '../controls.ts';
+import { clampSplit, continuation, followsBottom, historyStep, latestTouchedFile, promptHistory, viewerRoot, windowTitle } from '../controls.ts';
 
 const BUDGET = { maxTurns: 10, maxUsd: 1, timeoutMs: 1000 };
 const started = (prompt: string): DomainEvent => ({ kind: 'run_started', prompt, mode: 'read', workspacePath: '/r', cwd: '/r', budget: BUDGET });
@@ -68,6 +68,30 @@ describe('continuation', () => {
     expect(continuation(world, '/elsewhere')).toBeNull();
     const later = project([envelope('a', 1, started('one'), 1), envelope('a', 2, session, 2), envelope('c', 1, started('three'), 4), envelope('c', 2, session, 5)]);
     expect(continuation(later, '/r')).toBe('c');
+  });
+});
+
+describe('latestTouchedFile', () => {
+  it("is the file of the focused run's newest file tool call, from any agent", () => {
+    const world = project([
+      envelope('r', 1, started('x'), 1),
+      envelope('r', 2, { kind: 'tool_used', agentId: 'lead', toolUseId: 't1', tool: 'Read', summary: 'Read: a', filePath: '/r/a.ts' }, 2),
+      envelope('r', 3, { kind: 'subagent_spawned', agentId: 's', parentAgentId: 'lead', description: 'd' }, 3),
+      envelope('r', 4, { kind: 'tool_used', agentId: 's', toolUseId: 't2', tool: 'Edit', summary: 'Edit: b', filePath: '/r/b.ts' }, 4),
+      envelope('r', 5, { kind: 'tool_used', agentId: 'lead', toolUseId: 't3', tool: 'Bash', summary: 'Bash: ls' }, 5),
+    ]);
+    expect(latestTouchedFile(world)).toEqual({ path: '/r/b.ts', seq: 4 });
+    expect(latestTouchedFile(project([]))).toBeNull();
+  });
+});
+
+describe('viewerRoot', () => {
+  it("shows a write run's own worktree, and the workspace otherwise", () => {
+    const write = project([envelope('w', 1, { kind: 'run_started', prompt: 'x', mode: 'write', workspacePath: '/r', cwd: '/wt/w', budget: BUDGET }, 1)]);
+    expect(viewerRoot(write, '/r')).toBe('/wt/w');
+    expect(viewerRoot(write, '/other')).toBe('/other');
+    expect(viewerRoot(project([envelope('a', 1, started('x'), 1)]), '/r')).toBe('/r');
+    expect(viewerRoot(project([]), null)).toBeNull();
   });
 });
 

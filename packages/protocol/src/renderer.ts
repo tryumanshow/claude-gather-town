@@ -19,6 +19,13 @@ export type CommandResult =
   | { ok: true; runId?: string; events?: EventEnvelope[]; runIds?: string[] }
   | { ok: false; error: string };
 
+/** One entry of a folder listing. */
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+}
+
 /** The whole surface the renderer gets (`window.gather`). No Node, no ipcRenderer, no paths it did not pick. */
 export interface GatherApi {
   command(envelope: unknown): Promise<CommandResult>;
@@ -29,6 +36,17 @@ export interface GatherApi {
   };
   /** Opens the OS folder picker; resolves to null when cancelled. */
   pickWorkspace(): Promise<string | null>;
+  /** Picks or creates a folder for a new project and makes it a git repository if it is not one. */
+  newWorkspace(): Promise<string | null>;
+  /** Folders picked before, newest first. */
+  recentWorkspaces(): Promise<string[]>;
+  /** Reopens a folder picked before; null when it is not one of them. */
+  openRecentWorkspace(path: string): Promise<string | null>;
+  /** Read-only access to the files of a picked folder or a run's worktree. */
+  files: {
+    list(dir: string): Promise<FileEntry[]>;
+    read(path: string): Promise<{ text: string } | { error: string }>;
+  };
   terminal: {
     open(cwd: string, cols: number, rows: number): Promise<string>;
     write(id: string, data: string): void;

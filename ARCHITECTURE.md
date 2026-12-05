@@ -50,6 +50,7 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 | A subagent's tool calls, and the permission prompts its hook calls raise, are attributed to that subagent. Every spawn ends with `subagent_completed`, failed attempts included, so no character outlives its agent. | `sdkAdapter.test.ts`, `sdk.smoke.test.ts`, e2e `live.spec.ts` |
 | Read runs cannot change anything; write runs change only their worktree until the user merges. | `permissionPolicy.test.ts`, `gitWorkspaces.test.ts` |
 | A run and the terminal may only target a folder the user picked in the OS dialog. Main checks the path, never trusting the renderer. | e2e "a run can only target a workspace the user picked", "the terminal refuses a folder the user did not pick" |
+| Folders picked in the OS dialog are remembered (`workspaces.json`, ten at most) and can be reopened from the menu; the renderer cannot add one. The file viewer lists and reads only inside picked folders and the runs' worktrees, refuses binary files and files over 1 MB, and hides `.git`. A new project folder is made a git repository with one empty commit. | `workspaceRegistry.test.ts`, `workspaceFiles.test.ts`, e2e workspace |
 | The app opens no network port: no HTTP or WebSocket server. (Chromium's `--remote-debugging-port` switch is not blocked; anyone who can launch the app with it can already run code as the user.) | e2e "the app opens no network port", "the agent host opens no port while a run is going" |
 | The agent sees no user configuration: `settingSources: []`, a private `CLAUDE_CONFIG_DIR`, and from the user's environment only `PATH`, `HOME`, `TMPDIR`, `LANG` (plus the AWS variables a Bedrock login needs; Vertex uses the gcloud credentials under `HOME`). An OAuth token is never passed. | `sdkAdapter.test.ts` (`buildRuntimeEnv`) |
 | Credentials are encrypted at rest with the OS keychain and never sent to the renderer. | `secretStore.test.ts`, e2e "first run asks for credentials ... stores them encrypted" |
@@ -77,4 +78,3 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 - Signing certificates. The release workflow is ready for them, but unsigned macOS builds are blocked by Gatekeeper for most users.
 - Auto-update. It needs signed builds first (Squirrel.Mac requires them).
 - Crash reporting. It needs an endpoint and must be opt-in.
-- Workspaces picked in the OS dialog are not remembered across restarts.

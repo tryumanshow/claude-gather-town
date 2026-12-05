@@ -17,6 +17,13 @@ const api: GatherApi = {
     set: (auth) => ipcRenderer.invoke(CH.authSet, auth),
   },
   pickWorkspace: () => ipcRenderer.invoke(CH.pickWorkspace),
+  newWorkspace: () => ipcRenderer.invoke(CH.newWorkspace),
+  recentWorkspaces: () => ipcRenderer.invoke(CH.recentWorkspaces),
+  openRecentWorkspace: (path) => ipcRenderer.invoke(CH.openRecentWorkspace, path),
+  files: {
+    list: (dir) => ipcRenderer.invoke(CH.listFiles, dir),
+    read: (path) => ipcRenderer.invoke(CH.readFile, path),
+  },
   terminal: {
     open: (cwd, cols, rows) => ipcRenderer.invoke(CH.termOpen, cwd, cols, rows),
     write: (id, data) => ipcRenderer.send(CH.termInput, id, data),

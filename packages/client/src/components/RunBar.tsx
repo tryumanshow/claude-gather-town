@@ -1,12 +1,15 @@
+import type { ReactNode } from 'react';
 import type { RunView } from '../world/worldState.ts';
 import { button, color } from '../ui/theme.ts';
 import { MODEL_LABEL } from '../ui/models.ts';
 import type { RunChoice } from '../ui/replay.ts';
 
 interface Props {
-  workspace: string | null;
   run: RunView | null;
-  onPickWorkspace: () => void;
+  /** The workspace menu. */
+  workspaceControl: ReactNode;
+  screen: 'office' | 'ide';
+  onScreen: (screen: 'office' | 'ide') => void;
   onCancel: (runId: string) => void;
   onResolve: (runId: string, action: 'merge' | 'discard') => void;
   onSettings: () => void;
@@ -19,13 +22,15 @@ interface Props {
 const STATUS_COLOR = { running: color.warn, completed: color.ok, failed: color.error } as const;
 
 /** Workspace, the focused run's status and budget, and the actions that apply to it right now. */
-export function RunBar({ workspace, run, onPickWorkspace, onCancel, onResolve, onSettings, onHelp, runs, onView }: Props) {
+export function RunBar({ run, workspaceControl, screen, onScreen, onCancel, onResolve, onSettings, onHelp, runs, onView }: Props) {
   const needsResolution = run?.mode === 'write' && run.status !== 'running' && (!run.resolution || run.resolution.outcome === 'conflict');
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 12px', borderBottom: `1px solid ${color.border}`, background: color.panel, fontSize: 12 }}>
-      <button onClick={onPickWorkspace} style={button(color.muted)} title={workspace ?? undefined}>
-        📁 {workspace ? workspace.split(/[\\/]/).pop() : 'Pick a workspace'}
-      </button>
+      {workspaceControl}
+      <span role="radiogroup" aria-label="Screen" style={{ display: 'flex', gap: 4 }}>
+        <button role="radio" aria-checked={screen === 'office'} onClick={() => onScreen('office')} style={button(color.muted, screen === 'office')}>🏢 Office</button>
+        <button role="radio" aria-checked={screen === 'ide'} onClick={() => onScreen('ide')} style={button(color.muted, screen === 'ide')}>🧑‍💻 IDE</button>
+      </span>
       {run && (
         <>
           <span data-testid="run-status" style={{ color: STATUS_COLOR[run.status], fontWeight: 600 }}>
