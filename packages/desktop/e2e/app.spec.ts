@@ -146,11 +146,13 @@ test.describe('ui', () => {
 
     await page.getByRole('radio', { name: 'Write' }).click();
     await page.getByLabel('Prompt').fill('Update the README');
-    await page.getByRole('button', { name: 'Run' }).click();
+    await page.getByLabel('Prompt').press('Enter');
 
     // Bash is "ask" in the default policy: the dialog appears, and the run waits for it.
     await expect(page.getByText('Bash: npm test', { exact: true })).toBeVisible();
     await page.keyboard.press('y');
+    // The answer key goes to the dialog, not into the prompt box that had focus.
+    await expect(page.getByLabel('Prompt')).toHaveValue('');
 
     await expect(page.getByTestId('run-status')).toHaveText('completed');
     await expect(page.getByTestId('agent-list')).toContainText(/jordan/i);

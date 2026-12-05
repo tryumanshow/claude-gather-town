@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { RunMode } from '@theater/protocol';
@@ -62,7 +62,8 @@ export class GitWorkspaces implements Workspaces {
   }
 
   async prepare(runId: string, workspacePath: string, mode: RunMode): Promise<PreparedWorkspace> {
-    if (mode === 'read') return { cwd: workspacePath };
+    // Real paths, as Claude Code reports file paths: summaries and file lists then match (macOS /var is /private/var).
+    if (mode === 'read') return { cwd: realpathSync(workspacePath) };
 
     if (!(await gitOk(workspacePath, ['rev-parse', '--is-inside-work-tree']))) {
       throw new Error(`Write runs need a git repository: ${workspacePath} is not one. Run \`git init\` first, or start a read-only run.`);
@@ -73,7 +74,7 @@ export class GitWorkspaces implements Workspaces {
     mkdirSync(this.worktreesRoot, { recursive: true });
     const cwd = join(this.worktreesRoot, runId);
     await git(workspacePath, ['worktree', 'add', '-b', runBranch(runId), cwd, 'HEAD']);
-    return { cwd };
+    return { cwd: realpathSync(cwd) };
   }
 
   async finish({ runId, workspacePath, cwd, action }: FinishWorkspaceParams): Promise<FinishWorkspaceResult> {

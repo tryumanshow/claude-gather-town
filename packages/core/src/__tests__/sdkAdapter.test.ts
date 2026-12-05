@@ -79,6 +79,13 @@ describe('SdkEventMapper', () => {
     expect(mapper.map(result('u1', 'Updated task #1 status'))).toContainEqual({ kind: 'board_task', agentId: 'lead', taskId: '1', status: 'in_progress' });
   });
 
+  it("keeps Claude Code's hand-back text for a subagent call out of the log; the completion says it", () => {
+    const mapper = new SdkEventMapper();
+    mapper.map(assistant([{ type: 'tool_use', id: 'd1', name: 'Agent', input: { description: 'd', prompt: 'x' } }]));
+    const events = mapper.map(msg({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'd1', is_error: false, content: '[Subagent hand-back] The text below is the final report…' }] } }));
+    expect(events).toEqual([{ kind: 'subagent_completed', agentId: 'd1', status: 'completed' }]);
+  });
+
   it('resolves hook calls from a subagent through its task id', () => {
     const mapper = new SdkEventMapper();
     mapper.map(msg({ type: 'system', subtype: 'task_started', task_id: 'task-9', tool_use_id: 'agent-1', description: 'x' }));

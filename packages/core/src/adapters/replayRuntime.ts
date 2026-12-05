@@ -7,6 +7,8 @@ export type ReplayStep =
   | { kind: 'request_tool'; agentId: string; toolUseId: string; tool: string; input: Record<string, unknown> }
   /** Wait until the run is aborted; models an agent that never finishes on its own. */
   | { kind: 'ask'; agentId: string; questions: Question[] }
+  /** Pauses the script, so recorded events are spread out in time. */
+  | { kind: 'wait'; ms: number }
   | { kind: 'hang' };
 
 /**
@@ -24,6 +26,10 @@ export class ReplayRuntime implements AgentRuntime {
       if (step.kind === 'hang') {
         await new Promise<void>((r) => signal.addEventListener('abort', () => r(), { once: true }));
         return;
+      }
+      if (step.kind === 'wait') {
+        await new Promise((r) => setTimeout(r, step.ms));
+        continue;
       }
       if (step.kind === 'ask') {
         const answers = ask ? await ask({ agentId: step.agentId, questions: step.questions }) : null;
