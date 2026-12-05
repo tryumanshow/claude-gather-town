@@ -149,7 +149,7 @@ export function PermissionDialog({ request, onAnswer }: Props) {
 
         <div style={{ color: '#444', fontSize: '10px', marginTop: '12px', textAlign: 'center' }}>
           <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#666' }}>Y</kbd> 허용 &middot;{' '}
-          <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#666' }}>N</kbd> / <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#666' }}>Esc</kbd> 거부 &middot; 30초 후 자동 거부
+          <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#666' }}>N</kbd> / <kbd style={{ background: '#1a1a3e', padding: '1px 5px', borderRadius: '3px', color: '#666' }}>Esc</kbd> 거부 &middot; 5분 후 자동 거부
         </div>
       </div>
     </div>

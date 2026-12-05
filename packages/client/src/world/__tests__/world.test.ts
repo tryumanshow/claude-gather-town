@@ -121,13 +121,34 @@ describe('sceneModel', () => {
     for (let i = 0; i < PERSONAS.length + 2; i++) {
       events.push({ kind: 'subagent_spawned', agentId: `s${i}`, parentAgentId: 'lead', personaId: 'general-purpose', description: 'x' });
     }
-    const labels = sceneModel(project(run('r1', events))).slice(0, PERSONAS.length).map((a) => a.label.split('\n')[0]);
+    const scene = sceneModel(project(run('r1', events)));
+    const labels = scene.filter((a) => !a.resident).slice(0, PERSONAS.length).map((a) => a.label.split('\n')[0]);
     expect(new Set(labels).size).toBe(PERSONAS.length);
+    expect(scene.some((a) => a.resident)).toBe(false);
   });
 
   it('sends finished agents back to their desks', () => {
     const scene = sceneModel(project(run('r1', [...story, { kind: 'run_completed', summary: 'ok' }])));
-    expect(scene.map((a) => [a.zone, a.state])).toEqual([[null, 'completed'], [null, 'completed']]);
+    expect(scene.filter((a) => !a.resident).map((a) => [a.zone, a.state])).toEqual([[null, 'completed'], [null, 'completed']]);
+  });
+
+  it('shows the whole team idle at their desks before any run', () => {
+    const scene = sceneModel(EMPTY_WORLD);
+    expect(scene).toHaveLength(PERSONAS.length);
+    for (const persona of PERSONAS) {
+      expect(scene).toContainEqual(expect.objectContaining({
+        key: `resident/${persona.id}`, resident: true, state: 'idle', zone: null,
+        x: persona.seat.x * 32 + 16, y: persona.seat.y * 32 + 16, focused: false, toolCue: null, chatCue: null,
+      }));
+    }
+  });
+
+  it('shows a persona once: as the agent using it, not also idle at its desk', () => {
+    const scene = sceneModel(project(run('r1', story)));
+    expect(scene).toHaveLength(PERSONAS.length);
+    expect(scene.filter((a) => !a.resident).map((a) => a.key)).toEqual(['r1/lead', 'r1/tu-1']);
+    expect(scene.map((a) => a.key)).not.toContain(`resident/${LEAD_PERSONA_ID}`);
+    expect(scene.map((a) => a.key)).not.toContain('resident/jordan');
   });
 
   it('spreads agents sharing a zone over distinct spots', () => {
@@ -136,17 +157,15 @@ describe('sceneModel', () => {
 });
 
 describe('zoneSlot', () => {
-  it('starts at the middle of the zone and never leaves it', () => {
-    const first = zoneSlot('code-workshop', 0);
-    // code-workshop spans tiles x 1..19, y 8..16 (32 px tiles): its middle is near (320, 384).
-    expect(Math.abs(first.x - 320)).toBeLessThanOrEqual(48);
-    expect(Math.abs(first.y - 384)).toBeLessThanOrEqual(48);
+  it("uses the room's own standing spots in order, and never leaves the room", () => {
+    // code-workshop's first spot is tile (2, 11), in front of a hot desk (32 px tiles).
+    expect(zoneSlot('code-workshop', 0)).toEqual({ x: 2 * 32 + 16, y: 11 * 32 + 16 });
     for (let i = 0; i < 40; i++) {
       const { x, y } = zoneSlot('code-workshop', i);
       expect(x).toBeGreaterThan(32);
-      expect(x).toBeLessThan(19 * 32);
+      expect(x).toBeLessThan(9 * 32);
       expect(y).toBeGreaterThan(8 * 32);
-      expect(y).toBeLessThan(16 * 32);
+      expect(y).toBeLessThan(19 * 32);
     }
   });
 });

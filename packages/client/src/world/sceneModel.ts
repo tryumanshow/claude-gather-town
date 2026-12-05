@@ -25,8 +25,13 @@ export interface SceneAgent {
   /** Changes (by seq) whenever the agent uses a tool; the scene shows a short cue. */
   toolCue: { seq: number; tool: string } | null;
   chatCue: { seq: number; text: string } | null;
-  /** The agent the camera follows: the one that acted last in a running run. At most one is set. */
+  /** The agent that acted last in a running run; the scene marks it. At most one is set. */
   focused: boolean;
+  /**
+   * A teammate idle at its desk: a persona no agent of the focused run is using. Decoration, not an
+   * agent; the scene draws it dimmed. It disappears when an agent takes the persona.
+   */
+  resident: boolean;
 }
 
 
@@ -57,11 +62,15 @@ function sceneState(agent: AgentView): SceneState {
 const centre = (tile: number): number => tile * TILE_SIZE + TILE_SIZE / 2;
 
 /**
- * The i-th standing spot inside a zone: spots two tiles apart, nearest to the zone's centre first,
- * so the first agents stand in the middle of the room rather than in a corner.
+ * The i-th standing spot inside a zone: the room's own spots (clear of its furniture) in order when it
+ * has them; otherwise spots two tiles apart, nearest to the zone's centre first.
  */
 export function zoneSlot(zoneName: ZoneName, index: number): { x: number; y: number } {
   const zone = ZONES.find((z) => z.name === zoneName)!;
+  if (zone.spots && zone.spots.length > 0) {
+    const [tx, ty] = zone.spots[index % zone.spots.length]!;
+    return { x: centre(tx), y: centre(ty) };
+  }
   const cx = zone.x + zone.width / 2;
   const cy = zone.y + zone.height / 2;
   const spots: Array<{ tx: number; ty: number }> = [];
@@ -110,15 +119,34 @@ function latestActive(agents: readonly AgentView[]): string | null {
   return best?.key ?? null;
 }
 
+/** Personas no agent is using, idle at their desks. */
+function residents(taken: ReadonlySet<string>): SceneAgent[] {
+  return PERSONAS.filter((p) => !taken.has(p.id)).map((persona) => ({
+    key: `resident/${persona.id}`,
+    label: persona.name,
+    color: persona.color,
+    spriteType: persona.spriteType,
+    x: centre(persona.seat.x),
+    y: centre(persona.seat.y),
+    zone: null,
+    state: 'idle',
+    toolCue: null,
+    chatCue: null,
+    focused: false,
+    resident: true,
+  }));
+}
+
+/** The focused run's agents, then the teammates no agent is using, idle at their desks. */
 export function sceneModel(state: WorldState): SceneAgent[] {
   const run = focusRun(state);
-  if (!run) return [];
+  if (!run) return residents(new Set());
   const agents = Object.values(state.agents).filter((a) => a.runId === run.runId).sort((a, b) => a.order - b.order);
   const personas = assignPersonas(agents);
   const focusKey = run.status === 'running' ? latestActive(agents) : null;
   const zoneCounts = new Map<ZoneName, number>();
 
-  return agents.map((agent) => {
+  const working: SceneAgent[] = agents.map((agent) => {
     const persona = personas.get(agent.key)!;
     const zone = agent.status === 'active' ? (ZONE_FOR_ACTIVITY[agent.activity] ?? null) : null;
     let position = { x: centre(persona.seat.x), y: centre(persona.seat.y) };
@@ -139,6 +167,9 @@ export function sceneModel(state: WorldState): SceneAgent[] {
       toolCue: agent.lastTool && { seq: agent.lastTool.seq, tool: agent.lastTool.tool },
       chatCue: agent.lastMessage,
       focused: agent.key === focusKey,
+      resident: false,
     };
   });
+  const taken = new Set([...personas.values()].map((p) => p.id));
+  return [...working, ...residents(taken)];
 }

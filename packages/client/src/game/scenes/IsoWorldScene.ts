@@ -5,6 +5,7 @@ import type { SceneAgent, SceneState } from '../../world/sceneModel.ts';
 import { PERSONAS } from '../../world/personas.ts';
 import { subscribeScene } from '../../world/sceneFeed.ts';
 import { SpriteGenerator } from '../SpriteGenerator.ts';
+import { stepPlayer } from '../player.ts';
 
 /**
  * The office drawn in isometric 2.5D. It reads the same SceneModel as any other renderer: map
@@ -22,6 +23,8 @@ const WORLD_W = (MAP_WIDTH + MAP_HEIGHT) * HW;
 const WORLD_H = ORIGIN_Y + (MAP_WIDTH + MAP_HEIGHT) * HH;
 /** Text is drawn this much larger than the tiles, so it stays readable once the whole map is fitted. */
 const TEXT = 1.6;
+/** Sprite of the user's own character. */
+const PLAYER_TYPE = 'designer';
 const px = (size: number): string => `${Math.round(size * TEXT)}px`;
 
 /** Screen position of a point in tile space (tile corners are integers). */
@@ -31,11 +34,9 @@ export function isoPoint(tx: number, ty: number): { x: number; y: number } {
 
 const FLOOR: Record<ZoneName | 'hall', [number, number]> = {
   hall: [0xe9e2d3, 0xe1d9c8],
+  desks: [0xeadcc4, 0xe2d2b6],
   planning: [0xc9b6e4, 0xc0abdd],
   'code-workshop': [0xb5cdea, 0xaac4e4],
-  'review-room': [0xecc9a2, 0xe5be94],
-  spawn: [0xd9ecd9, 0xcfe5cf],
-  'task-board': [0xf3e2b5, 0xeed9a2],
   'message-center': [0xf1c4d6, 0xebb6cb],
   'research-lab': [0xb9e2d8, 0xaddbd0],
   'tool-forge': [0xf0c0b8, 0xeab2a9],
@@ -77,6 +78,8 @@ interface IsoAgent {
   sprite: Phaser.GameObjects.Sprite;
   icon: Phaser.GameObjects.Text;
   ring: Phaser.GameObjects.Ellipse;
+  /** Name tag, drawn above all furniture and kept on the character each frame. */
+  nameplate: Phaser.GameObjects.Container;
   type: string;
   bubble: Phaser.GameObjects.Container | null;
   walk: Phaser.Tweens.Tween | null;
@@ -87,6 +90,9 @@ export class IsoWorldScene extends Phaser.Scene {
   private shown = new Map<string, SceneAgent>();
   private focusKey: string | null = null;
   private alive = false;
+  /** The user's own character, in tile space; it starts at the user's desk. */
+  private player: { container: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Sprite; name: Phaser.GameObjects.Text; at: { x: number; y: number } } | null = null;
+  private keysDown = new Set<string>();
 
   constructor() {
     super({ key: 'IsoWorldScene' });
@@ -103,6 +109,8 @@ export class IsoWorldScene extends Phaser.Scene {
     this.buildFurniture();
     this.buildLabels();
     this.setupCamera();
+    this.spawnPlayer();
+    this.listenToKeys();
 
     const unsubscribe = subscribeScene((model) => {
       if (this.alive) this.reconcile(model);
@@ -113,12 +121,74 @@ export class IsoWorldScene extends Phaser.Scene {
     });
   }
 
-  update(time: number): void {
+  update(time: number, delta: number): void {
+    this.movePlayer(delta / 1000);
     for (const [key, agent] of this.agents) {
+      agent.nameplate.setPosition(agent.container.x, agent.container.y).setScale(agent.container.scale);
       const focused = key === this.focusKey;
       agent.ring.setVisible(focused);
       if (focused) agent.ring.setScale(1 + Math.sin(time / 220) * 0.12);
     }
+  }
+
+  // ---- You ---------------------------------------------------------------------------------
+
+  private spawnPlayer(): void {
+    const at = { x: 24.4, y: 14.8 };
+    const { x, y } = isoPoint(at.x, at.y);
+    const sprite = this.add.sprite(0, 0, `char_${PLAYER_TYPE}`, 1).setOrigin(0.5, 1).setScale(SpriteGenerator.SCALE);
+    sprite.play(`${PLAYER_TYPE}_idle`);
+    const shadow = this.add.ellipse(0, 0, 30, 12, 0x000000, 0.22);
+    const name = this.add.text(0, 8, 'You', {
+      fontFamily: '-apple-system, "Segoe UI", sans-serif', fontSize: px(12), fontStyle: 'bold', color: '#1d2233',
+      backgroundColor: '#FFD54F', padding: { x: 6, y: 2 }, resolution: 2,
+    }).setOrigin(0.5, 0);
+    const container = this.add.container(x, y, [shadow, sprite]).setDepth(y + 5);
+    // Above all furniture, so the user never loses their own character behind a desk.
+    name.setPosition(x, y + 8).setDepth(90001);
+    this.player = { container, sprite, name, at };
+  }
+
+  private movePlayer(seconds: number): void {
+    if (!this.player) return;
+    const { position, facing } = stepPlayer(this.player.at, this.keysDown, seconds);
+    this.player.sprite.play(facing ? `${PLAYER_TYPE}_walk_${facing}` : `${PLAYER_TYPE}_idle`, true);
+    if (!facing) return;
+    this.player.at = position;
+    const { x, y } = isoPoint(position.x, position.y);
+    this.player.container.setPosition(x, y).setDepth(y + 5);
+    this.player.name.setPosition(x, y + 8);
+  }
+
+  /**
+   * Arrow keys and WASD walk the player unless the user is typing. `/` or Enter jumps to the prompt,
+   * Escape leaves it. Window listeners, because the prompt input keeps keyboard focus most of the time.
+   */
+  private listenToKeys(): void {
+    const typing = (): boolean => document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (!typing()) this.keysDown.add(e.code);
+      if ((e.key === '/' || e.key === 'Enter') && !typing()) {
+        e.preventDefault();
+        document.querySelector<HTMLInputElement>('input[aria-label="Prompt"]')?.focus();
+      }
+      if (e.key === 'Escape') (document.activeElement as HTMLElement | null)?.blur();
+    };
+    const onKeyUp = (e: KeyboardEvent): void => {
+      this.keysDown.delete(e.code);
+    };
+    // Typing must not leave a movement key held.
+    const onFocusIn = (): void => {
+      if (typing()) this.keysDown.clear();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('focusin', onFocusIn);
+    this.events.once('shutdown', () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('focusin', onFocusIn);
+    });
   }
 
   // ---- World -------------------------------------------------------------------------------
@@ -292,9 +362,14 @@ export class IsoWorldScene extends Phaser.Scene {
       this.placeBox(sx + 0.2, sy - 1.0, 0.5, 0.12, monitor, 14);
     }
 
-    // Planning: a long meeting table with a whiteboard behind it.
-    const table = this.boxTexture('iso_table', 7, 2, 12, shade(0x7a4e2d));
-    this.placeBox(20, 2.5, 7, 2, table);
+    // Code workshop: a hot desk behind each spot where an editing agent stands.
+    for (const [sx, sy] of ZONES.find((z) => z.name === 'code-workshop')?.spots ?? []) {
+      this.placeBox(sx, sy - 1, 1.6, 0.8, desk);
+      this.placeBox(sx + 0.5, sy - 0.9, 0.5, 0.12, monitor, 14);
+    }
+
+    // Planning: a meeting table and a whiteboard on the back wall.
+    this.placeBox(23, 3, 3, 4, this.boxTexture('iso_table', 3, 4, 12, shade(0x7a4e2d)));
     const board = this.boxTexture('iso_board', 4, 0.15, 34, { top: 0xf5f5f0, left: 0xf2f2ec, right: 0xb9b9b0 }, (g, ox, oy) => {
       const colors = [0xf6d365, 0x8fd3f4, 0xf5a3a3, 0xa8e6a1];
       for (let i = 0; i < 6; i++) {
@@ -302,15 +377,9 @@ export class IsoWorldScene extends Phaser.Scene {
         g.fillRect(ox + 4 + i * 13, oy - 26 + i * 6.5, 8, 8);
       }
     });
-    this.placeBox(30, 1, 4, 0.15, board);
+    this.placeBox(22.5, 1, 4, 0.15, board);
 
-    // Review room: sofas around a low table.
-    const sofa = this.boxTexture('iso_sofa', 3, 1, 12, shade(0xe07b39));
-    this.placeBox(23, 10, 3, 1, sofa);
-    this.placeBox(29, 10, 3, 1, sofa);
-    this.placeBox(26.2, 11.3, 2, 1, this.boxTexture('iso_lowtable', 2, 1, 7, shade(0x8d6748)));
-
-    // Research lab: bookshelves along its back edge.
+    // Research lab: bookshelves along the back wall, a reading table in the middle.
     const shelf = this.boxTexture('iso_shelf', 1.6, 0.45, 44, shade(0x8a5a33), (g) => {
       const books = [0xe74c3c, 0x3498db, 0xf1c40f, 0x2ecc71, 0x9b59b6];
       for (let row = 0; row < 3; row++) {
@@ -321,26 +390,27 @@ export class IsoWorldScene extends Phaser.Scene {
         }
       }
     });
-    for (let tx = 22; tx < 37; tx += 2.5) this.placeBox(tx, 24.2, 1.6, 0.45, shelf);
+    for (let tx = 1.3; tx < 9; tx += 2.2) this.placeBox(tx, 1.05, 1.6, 0.45, shelf);
+    this.placeBox(4, 4, 2, 1, this.boxTexture('iso_readtable', 2, 1, 10, shade(0x9c7650)));
 
-    // Tool forge: server racks with status lights.
+    // Tool forge: server racks with status lights along the back wall.
     const rack = this.boxTexture('iso_rack', 0.8, 0.8, 46, shade(0x3a3f4b), (g) => {
       for (let i = 0; i < 6; i++) {
         g.fillStyle(i % 3 === 0 ? 0xff6b6b : 0x5dff9a, 1);
         g.fillRect(6, 0.8 * HH + 8 + i * 6, 3, 2);
       }
     });
-    for (let tx = 27; tx < 34; tx += 1.6) this.placeBox(tx, 21.05, 0.8, 0.8, rack);
+    for (let tx = 11.5; tx < 19.5; tx += 1.4) this.placeBox(tx, 1.05, 0.8, 0.8, rack);
 
-    // Message center: a mail kiosk.
-    this.placeBox(18.5, 21.2, 1.2, 0.8, this.boxTexture('iso_kiosk', 1.2, 0.8, 26, shade(0xd94f86)));
-
-    // Task board in the lobby.
-    this.placeBox(14, 18.1, 4, 0.15, board);
+    // Your desk: two monitors, and a sofa where agents wait for your answer.
+    this.placeBox(23.2, 12.6, 2.4, 1, this.boxTexture('iso_mydesk', 2.4, 1, 14, shade(0x8d5a3b)));
+    this.placeBox(23.6, 12.7, 0.5, 0.12, monitor, 14);
+    this.placeBox(24.6, 12.7, 0.5, 0.12, monitor, 14);
+    this.placeBox(26.3, 14, 1, 3, this.boxTexture('iso_sofa', 1, 3, 12, shade(0xe07b39)));
 
     // Plants.
     const pot = this.boxTexture('iso_pot', 0.4, 0.4, 9, shade(0xb5653a));
-    const plantSpots: Array<[number, number]> = [[1.3, 1.3], [37.3, 1.3], [1.3, 17.3], [37.3, 17.3], [19.3, 8.3], [1.3, 24.3], [37.3, 27.3], [10.3, 22.3]];
+    const plantSpots: Array<[number, number]> = [[9.4, 7.3], [20.3, 7.3], [20.3, 10.3], [9.4, 17.6], [27.3, 10], [27.3, 18.4], [1.3, 7.4], [20.3, 18.4]];
     for (const [px, py] of plantSpots) {
       const potImage = this.placeBox(px, py, 0.4, 0.4, pot);
       const { x, y } = isoPoint(px + 0.2, py + 0.2);
@@ -351,14 +421,10 @@ export class IsoWorldScene extends Phaser.Scene {
   }
 
   private buildLabels(): void {
+    // On each room's front edge, where nothing tall stands in front of it.
     for (const zone of ZONES) {
-      if (zone.name === 'task-board' || zone.name === 'message-center' || zone.name === 'tool-forge') {
-        const { x, y } = isoPoint(zone.x + zone.width / 2, zone.y + zone.height - 0.5);
-        this.zoneLabel(x, y, zone.label, zone.color, 11);
-        continue;
-      }
-      const { x, y } = isoPoint(zone.x + 1.5, zone.y + zone.height / 2 + 0.5);
-      this.zoneLabel(x, y, zone.label, zone.color, 14);
+      const { x, y } = isoPoint(zone.x + zone.width / 2, zone.y + zone.height - 0.4);
+      this.zoneLabel(x, y, zone.label, zone.color, 12);
     }
   }
 
@@ -425,10 +491,16 @@ export class IsoWorldScene extends Phaser.Scene {
     const tag = this.add.rectangle(0, 6, 26, 3, color).setOrigin(0.5, 0);
     const icon = this.add.text(18, -56, '', { fontSize: px(16), resolution: 2 }).setOrigin(0.5);
 
-    const container = this.add.container(x, y, [ring, shadow, sprite, tag, name, icon]).setDepth(y + 5);
+    const container = this.add.container(x, y, [ring, shadow, sprite, icon]).setDepth(y + 5);
+    const nameplate = this.add.container(x, y, [tag, name]).setDepth(80000);
+    // An idle teammate is decoration, not an agent: dimmed and unnamed so working agents stand out.
+    if (agent.resident) {
+      container.setAlpha(0.5);
+      nameplate.setVisible(false);
+    }
     container.setScale(0);
     this.tweens.add({ targets: container, scale: 1, duration: 350, ease: 'Back.easeOut' });
-    this.agents.set(agent.key, { container, sprite, icon, ring, type, bubble: null, walk: null });
+    this.agents.set(agent.key, { container, sprite, icon, ring, nameplate, type, bubble: null, walk: null });
   }
 
   private walk(agent: SceneAgent): void {
@@ -505,5 +577,6 @@ export class IsoWorldScene extends Phaser.Scene {
     this.agents.delete(key);
     view.walk?.stop();
     this.tweens.add({ targets: view.container, alpha: 0, scale: 0.6, duration: 400, onComplete: () => view.container.destroy() });
+    view.nameplate.destroy();
   }
 }

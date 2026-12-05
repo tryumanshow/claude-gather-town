@@ -14,20 +14,20 @@ export interface Persona {
 }
 
 export const PERSONAS: readonly Persona[] = [
-  { id: 'morgan', name: 'Morgan', role: 'CTO / Tech Lead', spriteType: 'planner', color: '#F39C12', seat: { x: 5, y: 6 } },
-  { id: 'sujin', name: 'Sujin', role: 'Product Manager', spriteType: 'analyst', color: '#34495E', seat: { x: 11, y: 6 } },
-  { id: 'alex', name: 'Alex', role: 'Frontend Engineer', spriteType: 'executor', color: '#4A90D9', seat: { x: 4, y: 12 } },
-  { id: 'jordan', name: 'Jordan', role: 'Backend Engineer', spriteType: 'executor', color: '#2ECC71', seat: { x: 9, y: 12 } },
-  { id: 'hana', name: 'Hana', role: 'Full-Stack Developer', spriteType: 'deep-executor', color: '#1565C0', seat: { x: 14, y: 12 } },
-  { id: 'taeho', name: 'Taeho', role: 'Mobile Engineer', spriteType: 'executor', color: '#00ACC1', seat: { x: 4, y: 14 } },
-  { id: 'riley', name: 'Riley', role: 'QA Engineer', spriteType: 'test-engineer', color: '#9B59B6', seat: { x: 25, y: 13 } },
-  { id: 'yuna', name: 'Yuna', role: 'UI/UX Designer', spriteType: 'designer', color: '#E91E63', seat: { x: 31, y: 13 } },
-  { id: 'casey', name: 'Casey', role: 'Data Engineer', spriteType: 'scientist', color: '#673AB7', seat: { x: 5, y: 28 } },
-  { id: 'seungwoo', name: 'Seungwoo', role: 'AI/ML Engineer', spriteType: 'scientist', color: '#7C4DFF', seat: { x: 11, y: 28 } },
-  { id: 'dana', name: 'Dana', role: 'Security Engineer', spriteType: 'security-reviewer', color: '#FF5722', seat: { x: 17, y: 28 } },
-  { id: 'sam', name: 'Sam', role: 'DevOps / SRE', spriteType: 'build-fixer', color: '#E67E22', seat: { x: 28, y: 22 } },
-  { id: 'minjun', name: 'Minjun', role: 'Platform Engineer', spriteType: 'architect', color: '#546E7A', seat: { x: 32, y: 22 } },
-  { id: 'nari', name: 'Nari', role: 'Technical Writer', spriteType: 'writer', color: '#00BCD4', seat: { x: 20, y: 22 } },
+  { id: 'morgan', name: 'Morgan', role: 'CTO / Tech Lead', spriteType: 'planner', color: '#F39C12', seat: { x: 14, y: 16 } },
+  { id: 'sujin', name: 'Sujin', role: 'Product Manager', spriteType: 'analyst', color: '#34495E', seat: { x: 16, y: 16 } },
+  { id: 'alex', name: 'Alex', role: 'Frontend Engineer', spriteType: 'executor', color: '#4A90D9', seat: { x: 11, y: 8 } },
+  { id: 'jordan', name: 'Jordan', role: 'Backend Engineer', spriteType: 'executor', color: '#2ECC71', seat: { x: 13, y: 8 } },
+  { id: 'hana', name: 'Hana', role: 'Full-Stack Developer', spriteType: 'deep-executor', color: '#1565C0', seat: { x: 15, y: 8 } },
+  { id: 'taeho', name: 'Taeho', role: 'Mobile Engineer', spriteType: 'executor', color: '#00ACC1', seat: { x: 17, y: 8 } },
+  { id: 'riley', name: 'Riley', role: 'QA Engineer', spriteType: 'test-engineer', color: '#9B59B6', seat: { x: 11, y: 10.5 } },
+  { id: 'yuna', name: 'Yuna', role: 'UI/UX Designer', spriteType: 'designer', color: '#E91E63', seat: { x: 13, y: 10.5 } },
+  { id: 'casey', name: 'Casey', role: 'Data Engineer', spriteType: 'scientist', color: '#673AB7', seat: { x: 15, y: 10.5 } },
+  { id: 'seungwoo', name: 'Seungwoo', role: 'AI/ML Engineer', spriteType: 'scientist', color: '#7C4DFF', seat: { x: 17, y: 10.5 } },
+  { id: 'dana', name: 'Dana', role: 'Security Engineer', spriteType: 'security-reviewer', color: '#FF5722', seat: { x: 11, y: 13 } },
+  { id: 'sam', name: 'Sam', role: 'DevOps / SRE', spriteType: 'build-fixer', color: '#E67E22', seat: { x: 13, y: 13 } },
+  { id: 'minjun', name: 'Minjun', role: 'Platform Engineer', spriteType: 'architect', color: '#546E7A', seat: { x: 15, y: 13 } },
+  { id: 'nari', name: 'Nari', role: 'Technical Writer', spriteType: 'writer', color: '#00BCD4', seat: { x: 17, y: 13 } },
 ];
 
 export const LEAD_PERSONA_ID = 'morgan';
