@@ -25,6 +25,8 @@ export interface SceneAgent {
   /** Changes (by seq) whenever the agent uses a tool; the scene shows a short cue. */
   toolCue: { seq: number; tool: string } | null;
   chatCue: { seq: number; text: string } | null;
+  /** The agent the camera follows: the one that acted last in a running run. At most one is set. */
+  focused: boolean;
 }
 
 
@@ -99,11 +101,21 @@ function agentLabel(agent: AgentView, persona: Persona): string {
   return agent.personaId === persona.id ? persona.name : `${persona.name}\n${agent.label}`;
 }
 
+/** The working agent with the latest event; the earliest to appear wins a tie, so the lead before its subagents. */
+function latestActive(agents: readonly AgentView[]): string | null {
+  let best: AgentView | null = null;
+  for (const agent of agents) {
+    if (agent.status === 'active' && (!best || agent.lastActiveSeq > best.lastActiveSeq)) best = agent;
+  }
+  return best?.key ?? null;
+}
+
 export function sceneModel(state: WorldState): SceneAgent[] {
   const run = focusRun(state);
   if (!run) return [];
   const agents = Object.values(state.agents).filter((a) => a.runId === run.runId).sort((a, b) => a.order - b.order);
   const personas = assignPersonas(agents);
+  const focusKey = run.status === 'running' ? latestActive(agents) : null;
   const zoneCounts = new Map<ZoneName, number>();
 
   return agents.map((agent) => {
@@ -126,6 +138,7 @@ export function sceneModel(state: WorldState): SceneAgent[] {
       state: sceneState(agent),
       toolCue: agent.lastTool && { seq: agent.lastTool.seq, tool: agent.lastTool.tool },
       chatCue: agent.lastMessage,
+      focused: agent.key === focusKey,
     };
   });
 }

@@ -46,6 +46,10 @@ export class WorldScene extends Phaser.Scene {
 
   // What the scene currently shows, per agent key; reconcile() animates the difference to the next model.
   private shown: Map<string, SceneAgent> = new Map();
+  /** Agent the camera follows; null means the player. */
+  private cameraOn: string | null = null;
+  /** Focused agent at the moment the user walked away from it; the camera waits for the next one. */
+  private releasedFocus: string | null = null;
 
   constructor() {
     super({ key: 'WorldScene' });
@@ -732,6 +736,18 @@ export class WorldScene extends Phaser.Scene {
       }
       this.shown.set(agent.key, agent);
     }
+    const focus = model.find((a) => a.focused)?.key ?? null;
+    if (focus !== this.releasedFocus) this.releasedFocus = null;
+    this.followCamera(this.releasedFocus === null ? focus : null);
+  }
+
+  /** Points the camera at an agent, or back at the player for null. */
+  private followCamera(agentKey: string | null) {
+    const target = agentKey ? this.agents.get(agentKey)?.container : undefined;
+    const next = target ? agentKey : null;
+    if (next === this.cameraOn) return;
+    this.cameraOn = next;
+    this.cameras.main.startFollow(target ?? this.player, true, 0.08, 0.08);
   }
 
   private spawnAgent(payload: AgentSpawnPayload) {
@@ -1202,6 +1218,11 @@ export class WorldScene extends Phaser.Scene {
     }
 
     if (vx !== 0 || vy !== 0) {
+      // Walking takes the camera back until another agent acts.
+      if (this.cameraOn !== null) {
+        this.releasedFocus = this.cameraOn;
+        this.followCamera(null);
+      }
       // Free movement (no collision) — clamp to world bounds
       const worldW = MAP_WIDTH * TILE_SIZE;
       const worldH = MAP_HEIGHT * TILE_SIZE;

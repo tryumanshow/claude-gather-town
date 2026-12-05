@@ -76,3 +76,23 @@ jobs:
             Linux)   bin="linux-unpacked/claude-gather-town"; res="linux-unpacked/resources" ;;
           esac
           "$bin" "$res/app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk/cli.js" --version
+
+  live:
+    # Real Claude API runs (core smoke, app live E2E): after merges to main only, a few cents each.
+    # Without the ANTHROPIC_API_KEY repository secret the tests skip themselves.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Claude Agent SDK smoke
+        run: npx vitest run src/__tests__/sdk.smoke.test.ts
+        working-directory: packages/core
+      - name: App against the real API
+        run: npm run test:e2e -w @theater/desktop -- e2e/live.spec.ts

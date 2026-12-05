@@ -2,6 +2,10 @@ appId: app.claude-gather-town
 productName: Claude Gather Town
 directories:
   output: release
+# Release workflow uploads here; a draft until someone publishes it.
+publish:
+  provider: github
+  releaseType: draft
 files:
   - dist/**/*
   - '!dist/**/*.map'

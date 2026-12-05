@@ -8,6 +8,7 @@ exports[`sceneModel > places agents by what they are doing, deterministically 1`
       "text": "Planning the change.",
     },
     "color": "#F39C12",
+    "focused": false,
     "key": "r1/lead",
     "label": "Morgan
 Lead",
@@ -21,6 +22,7 @@ Lead",
   {
     "chatCue": null,
     "color": "#2ECC71",
+    "focused": true,
     "key": "r1/tu-1",
     "label": "Jordan",
     "spriteType": "executor",

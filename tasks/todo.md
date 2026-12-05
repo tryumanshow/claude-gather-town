@@ -166,3 +166,11 @@
 - 확인됨: 훅의 `agent_id` 를 `task_started` 의 `task_id` 로 이어 서브에이전트에 붙이는 방식이 실제로 맞음
 - 확인됨: 개발 앱에서 Electron 바이너리(`ELECTRON_RUN_AS_NODE`)로 CLI 를 돌리는 경로가 실제 run 에서 동작
 - 검증 안 됨: 패키징된 앱에서의 실제 run (fuse 가 Playwright 연결을 막음. CLI `--version` 만 확인)
+
+### 결정 반영 (카메라, runAsNode, CI 실제 API, 서명 준비)
+
+- 카메라: run 중에는 마지막으로 행동한 에이전트를 따라감. 방향키로 걸으면 카메라를 플레이어로 되돌리고, 다른 에이전트가 행동할 때까지 다시 뺏지 않음. run 이 끝나면 플레이어로. 포커스 계산은 순수 함수(`sceneModel` 의 `focused`)이고 테스트로 고정, 스크린샷 두 장으로 실제 동작 확인
+- runAsNode: 감수하는 위험으로 ARCHITECTURE 에 기록, 서명 이후 재검토
+- CI `live` job: main 에 push 될 때만, `ANTHROPIC_API_KEY` secret 으로 실제 API 테스트. secret 이 없으면 테스트가 스스로 건너뜀
+- 서명 준비: `release.yml` (태그 `v*` → OS 3개 설치 파일 → draft GitHub release). secret 이 생기면 서명·공증이 자동으로 켜지고, 없으면 서명 없이 빌드. electron-builder `publish: github`
+- 아직: 인증서 자체, 자동 업데이트(서명 필요), 크래시 리포트

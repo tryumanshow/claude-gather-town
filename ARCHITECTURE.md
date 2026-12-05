@@ -48,6 +48,7 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 | The agent sees no user configuration: `settingSources: []`, a private `CLAUDE_CONFIG_DIR`, and from the user's environment only `PATH`, `HOME`, `TMPDIR`, `LANG` (plus the AWS variables a Bedrock login needs; Vertex uses the gcloud credentials under `HOME`). An OAuth token is never passed. | `sdkAdapter.test.ts` (`buildRuntimeEnv`) |
 | Credentials are encrypted at rest with the OS keychain and never sent to the renderer. | `secretStore.test.ts`, e2e "first run asks for credentials ... stores them encrypted" |
 | Characters are real agents only: the lead and the subagents it starts. Personas (`client/src/world/personas.ts`) decide looks and desks, not behaviour. | `world.test.ts` |
+| While a run is going, the camera follows the agent that acted last. Walking the player takes the camera back until another agent acts; when the run ends it returns to the player. | `world.test.ts` (focus) |
 | `core` has no Electron dependency; domain code depends on nothing outside it. | `npm run lint:deps` (dependency-cruiser) |
 
 ## Packaging
@@ -56,14 +57,16 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 
 - The Claude Agent SDK and node-pty are unpacked from `app.asar`, because the CLI, its ripgrep binary and node-pty's helpers must be real files to execute. The agent host points the SDK at the unpacked `cli.js`.
 - Fuses: `onlyLoadAppFromAsar`, embedded asar integrity, cookie encryption on; `NODE_OPTIONS` and `--inspect` off.
-- `runAsNode` stays **on** because the CLI runs on the app's binary. This is a known exposure: any local process can run JavaScript as this app (and so reach its keychain entry). Shipping a separately signed Node binary for the CLI would let this fuse go off.
+- `runAsNode` stays **on** because the CLI runs on the app's binary. This is an accepted risk: any local process can run JavaScript as this app (and so reach its keychain entry), but a process that can already run as the user has other ways to do harm. Revisit once the app is signed: shipping a separately signed Node binary for the CLI (about 100 MB more) would let this fuse go off.
 - `grantFileProtocolExtraPrivileges` stays on because the renderer is ES modules loaded from `file://`. Serving it from a custom `app://` protocol would let this go off.
 - CI builds an unpacked app on macOS, Windows and Linux and checks that the packaged binary can run the CLI.
+- Releases: pushing a tag `v<version>` runs `.github/workflows/release.yml`, which builds installers on every OS and attaches them to a draft GitHub release. Signing and notarization switch on by themselves once the certificate and Apple secrets listed in that workflow exist; until then the installers are unsigned.
+- Real-API tests run in CI after merges to `main`, using the `ANTHROPIC_API_KEY` repository secret.
 
 ## Not built yet
 
-- Runs against the real Claude API (`sdk.smoke.test.ts`, `e2e/live.spec.ts`) run only when `ANTHROPIC_API_KEY` is set, so CI skips them.
 - End-to-end runs are tested on macOS only. Windows and Linux are packaged in CI but not run.
-- Code signing and notarization, and so auto-update (Squirrel.Mac requires a signed app).
+- Signing certificates. The release workflow is ready for them, but unsigned macOS builds are blocked by Gatekeeper for most users.
+- Auto-update. It needs signed builds first (Squirrel.Mac requires them).
 - Crash reporting. It needs an endpoint and must be opt-in.
 - Workspaces picked in the OS dialog are not remembered across restarts.

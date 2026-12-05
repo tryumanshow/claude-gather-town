@@ -45,6 +45,14 @@ describe('reduce', () => {
     expect(Object.values(state.agents).map((a) => [a.status, a.activity])).toEqual([['stopped', 'idle'], ['stopped', 'idle']]);
   });
 
+  it('focuses the camera on the agent that acted last, and on nobody once the run ends', () => {
+    const focused = (events: DomainEvent[]): string[] => sceneModel(project(run('r1', events))).filter((a) => a.focused).map((a) => a.key);
+    expect(focused(story.slice(0, 2))).toEqual(['r1/lead']);
+    expect(focused(story)).toEqual(['r1/tu-1']);
+    expect(focused([...story, { kind: 'subagent_completed', agentId: 'tu-1', status: 'completed' }, { kind: 'agent_message', agentId: 'lead', text: 'Merging.' }])).toEqual(['r1/lead']);
+    expect(focused([...story, { kind: 'run_completed', summary: 'Done.' }])).toEqual([]);
+  });
+
   it('keeps a subagent that finished as done while the lead goes on', () => {
     const state = project(run('r1', [...story, { kind: 'subagent_completed', agentId: 'tu-1', status: 'completed' }]));
     expect(state.agents['r1/tu-1']).toMatchObject({ status: 'done', activity: 'idle' });

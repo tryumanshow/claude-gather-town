@@ -24,6 +24,8 @@ export interface AgentView {
   order: number;
   lastTool: { seq: number; tool: string; summary: string; filePath?: string } | null;
   lastMessage: { seq: number; text: string } | null;
+  /** Seq of the latest event about this agent: the camera follows the agent that acted last. */
+  lastActiveSeq: number;
 }
 
 export type RunStatus = 'running' | 'completed' | 'failed';
@@ -113,10 +115,10 @@ function setAgent(state: WorldState, key: string, patch: Partial<AgentView>): Wo
   return { ...state, agents: { ...state.agents, [key]: { ...current, ...patch } } };
 }
 
-function addAgent(state: WorldState, agent: Omit<AgentView, 'order' | 'lastTool' | 'lastMessage'>): WorldState {
+function addAgent(state: WorldState, agent: Omit<AgentView, 'order' | 'lastTool' | 'lastMessage' | 'lastActiveSeq'>): WorldState {
   if (state.agents[agent.key]) return state;
   const order = Object.values(state.agents).filter((a) => a.runId === agent.runId).length;
-  return { ...state, agents: { ...state.agents, [agent.key]: { ...agent, order, lastTool: null, lastMessage: null } } };
+  return { ...state, agents: { ...state.agents, [agent.key]: { ...agent, order, lastTool: null, lastMessage: null, lastActiveSeq: 0 } } };
 }
 
 function setRun(state: WorldState, runId: string, patch: Partial<RunView>): WorldState {
@@ -200,9 +202,11 @@ export function reduce(state: WorldState, envelope: EventEnvelope): WorldState {
   const { runId, seq, at, event } = envelope;
   if (seq <= (state.lastSeq[runId] ?? 0)) return state;
 
-  const next = apply(state, envelope);
   const id = eventAgentId(event);
-  const entry: LogEntry = { runId, seq, at, agentKey: id ? agentKey(runId, id) : null, kind: event.kind, text: logText(event) };
+  const key = id ? agentKey(runId, id) : null;
+  let next = apply(state, envelope);
+  if (key) next = setAgent(next, key, { lastActiveSeq: seq });
+  const entry: LogEntry = { runId, seq, at, agentKey: key, kind: event.kind, text: logText(event) };
   const log = next.log.length >= LOG_LIMIT ? [...next.log.slice(next.log.length - LOG_LIMIT + 1), entry] : [...next.log, entry];
   return { ...next, log, lastSeq: { ...next.lastSeq, [runId]: seq } };
 }

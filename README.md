@@ -29,6 +29,8 @@ npm run lint:deps    # core layering rules
 npm run dist         # installers into packages/desktop/release (unsigned without signing credentials)
 ```
 
+To release, set the version in `packages/desktop/package.json` and push the tag `v<version>`; CI builds installers for every OS into a draft GitHub release. Builds are signed and notarized only once the signing secrets listed in `.github/workflows/release.yml` are added.
+
 | Package | What it is |
 |---|---|
 | `packages/protocol` | Commands, events and the renderer API as zod schemas. The only contract between processes. |
