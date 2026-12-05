@@ -60,7 +60,7 @@ export function buildRuntimeEnv(config: ClaudeSdkRuntimeConfig, host: NodeJS.Pro
 export class ClaudeSdkRuntime implements AgentRuntime {
   constructor(private readonly config: ClaudeSdkRuntimeConfig) {}
 
-  async *run({ prompt, cwd, maxTurns, maxUsd, model, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
+  async *run({ prompt, cwd, maxTurns, maxUsd, model, resume, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
     // Claude Code reports paths under the resolved cwd (on macOS /var is /private/var).
     const mapper = new SdkEventMapper([cwd, realpathSync(cwd)]);
     const controller = new AbortController();
@@ -93,7 +93,9 @@ export class ClaudeSdkRuntime implements AgentRuntime {
       env: buildRuntimeEnv(this.config, process.env),
       // Ignore user/project/local Claude settings: runs must not depend on the machine's personal config.
       settingSources: [],
-      persistSession: false,
+      // Saved in the app's private config dir, so a later run can resume the conversation.
+      persistSession: true,
+      ...(resume ? { resume } : {}),
       systemPrompt: { type: 'preset', preset: 'claude_code' },
       tools: [...RUN_TOOLS],
       permissionMode: 'default',

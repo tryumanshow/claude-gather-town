@@ -55,6 +55,11 @@ describe('parseCommandEnvelope', () => {
     expect(parseCommandEnvelope(run('claude-made-up-1')).ok).toBe(false);
   });
 
+  it('accepts a start_run that continues an earlier run', () => {
+    const r = parseCommandEnvelope({ commandId: id, command: { kind: 'start_run', prompt: 'and now tests', mode: 'read', workspacePath: '/r', continueRunId: 'run-1' } });
+    expect(r.ok).toBe(true);
+  });
+
   it('rejects a command without a uuid commandId', () => {
     expect(parseCommandEnvelope({ commandId: 'abc', command: { kind: 'cancel_run', runId: 'r' } }).ok).toBe(false);
   });

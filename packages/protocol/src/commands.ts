@@ -9,6 +9,8 @@ export const Command = z.discriminatedUnion('kind', [
     mode: RunMode,
     workspacePath: z.string().min(1),
     model: Model.optional(),
+    /** Continue this earlier run's conversation; absent starts a new one. */
+    continueRunId: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal('cancel_run'),

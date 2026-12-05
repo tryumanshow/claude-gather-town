@@ -233,7 +233,7 @@
 - [x] 끝난 서브에이전트는 원래처럼 잠시 후 퇴장 (Lead 는 남음)
 
 ### R3 작업 흐름
-- [ ] 이어서 대화: 다음 프롬프트가 이전 run 의 세션을 이어받음 (SDK resume), "새 세션" 버튼
+- [x] 이어서 대화: 다음 프롬프트가 이전 run 의 세션을 이어받음 (SDK resume, 다른 폴더(worktree)에서도 이어짐을 실제로 확인), "새 세션" 버튼
 - [ ] run 중에도 Lead 에게 말 걸기 (SDK 스트리밍 입력), 답하면 Lead 가 내 책상으로 와서 말함
 - [ ] 작업 방식: Single / Subagent(N) / Team 선택과 /single /subagent /team 명령, 빠른 실행 칩. 실제 SDK 설정(서브에이전트 허용, agents 정의, 지시문)으로 구현
 - [ ] 페르소나를 실제 서브에이전트 정의(agents)로 등록해 subagent_type 으로 페르소나가 맞춰지게

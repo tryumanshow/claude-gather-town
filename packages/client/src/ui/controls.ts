@@ -45,6 +45,15 @@ export function windowTitle(state: WorldState): string {
   return `(${working}) running · ${APP_NAME}`;
 }
 
+/** The run a new prompt in `workspace` continues: the newest one there that saved its conversation. */
+export function continuation(state: WorldState, workspace: string): string | null {
+  for (let i = state.runOrder.length - 1; i >= 0; i--) {
+    const run = state.runs[state.runOrder[i]!];
+    if (run?.workspacePath === workspace && run.sessionSaved) return run.runId;
+  }
+  return null;
+}
+
 export const DEFAULT_SPLIT = 0.6;
 
 /** The map's share of the window width, kept between 25% and 85%. */

@@ -10,7 +10,7 @@ import { RunBar } from './components/RunBar.tsx';
 import { RunLog } from './components/RunLog.tsx';
 import { SetupScreen } from './components/SetupScreen.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
-import { DEFAULT_SPLIT, clampSplit, isTyping, promptHistory, windowTitle } from './ui/controls.ts';
+import { DEFAULT_SPLIT, clampSplit, continuation, isTyping, promptHistory, windowTitle } from './ui/controls.ts';
 import { button, color } from './ui/theme.ts';
 import { useWorld } from './ui/useWorld.ts';
 import { publishScene } from './world/sceneFeed.ts';
@@ -50,6 +50,8 @@ export default function App() {
   const [editingAuth, setEditingAuth] = useState(false);
   /** False until past runs have loaded; the map skips their effects. */
   const [live, setLive] = useState(false);
+  /** Set by New session: the next prompt starts a new conversation instead of continuing. */
+  const [freshSession, setFreshSession] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [split, setSplit] = useState(() => clampSplit(savedNumber(SPLIT_KEY, DEFAULT_SPLIT)));
   const [panelOpen, setPanelOpen] = useState(() => localStorage.getItem(PANEL_KEY) !== 'false');
@@ -141,6 +143,7 @@ export default function App() {
   if (editingAuth) return <SetupScreen onSave={saveAuth} onCancel={() => setEditingAuth(false)} />;
 
   const busy = run?.status === 'running';
+  const continueRunId = !workspace || freshSession ? null : continuation(world, workspace);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: color.bg, color: color.text }}>
       <RunBar
@@ -206,9 +209,15 @@ export default function App() {
       </div>
       <CommandInput
         history={history}
+        continuing={continueRunId ? (world.runs[continueRunId]?.prompt ?? null) : null}
+        onNewSession={() => setFreshSession(true)}
         disabled={!workspace || busy}
         disabledReason={!workspace ? 'Pick a workspace first' : 'A run is in progress'}
-        onSubmit={(text: string, mode: RunMode, model: Model) => workspace && void send({ kind: 'start_run', prompt: text, mode, workspacePath: workspace, model })}
+        onSubmit={(text: string, mode: RunMode, model: Model) => {
+          if (!workspace) return;
+          setFreshSession(false);
+          void send({ kind: 'start_run', prompt: text, mode, workspacePath: workspace, model, ...(continueRunId ? { continueRunId } : {}) });
+        }}
       />
       {showHelp && <HelpOverlay onClose={() => setShowHelp(false)} />}
       <PermissionDialog

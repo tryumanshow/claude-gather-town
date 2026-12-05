@@ -40,6 +40,34 @@ describe('RunService — golden path', () => {
     expect(seenModel).toBe('claude-fable-5-2');
   });
 
+  it('continues an earlier run by resuming its Claude Code session, and records which run it continues', async () => {
+    const seen: Array<string | undefined> = [];
+    const runtime: AgentRuntime = {
+      async *run(params): AsyncIterable<RuntimeEvent> {
+        seen.push(params.resume);
+        yield { kind: 'session_opened', sessionId: `session-${seen.length}` };
+        yield { kind: 'finished', summary: 'ok' };
+      },
+    };
+    const { service, store } = makeService(runtime);
+    const first = await service.start(start);
+    await first.done;
+    const second = await service.start({ ...start, continueRunId: first.runId });
+    await second.done;
+    expect(seen).toEqual([undefined, 'session-1']);
+    expect(store.read(second.runId, 0)[0]?.event).toMatchObject({ kind: 'run_started', continuesRunId: first.runId });
+    expect(kinds(store.read(first.runId, 0))).toContain('session_opened');
+  });
+
+  it('starts fresh when the run to continue has no saved session', async () => {
+    const { service, store } = makeService([{ kind: 'finished', summary: 'ok' }]);
+    const first = await service.start(start);
+    await first.done;
+    const second = await service.start({ ...start, continueRunId: first.runId });
+    await second.done;
+    expect(store.read(second.runId, 0)[0]?.event).not.toHaveProperty('continuesRunId');
+  });
+
   it('pushes every recorded event to listeners in order', async () => {
     const { service, store, seen } = makeService([{ kind: 'finished', summary: 'ok' }]);
     const { runId, done } = await service.start(start);

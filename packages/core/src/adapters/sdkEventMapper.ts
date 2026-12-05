@@ -110,7 +110,8 @@ export class SdkEventMapper {
   }
 
   private mapSystem(message: SDKMessage & { type: 'system' }): RuntimeEvent[] {
-    const m = message as { subtype?: string; task_id?: string; tool_use_id?: string; status?: string };
+    const m = message as { subtype?: string; task_id?: string; tool_use_id?: string; status?: string; session_id?: string };
+    if (m.subtype === 'init' && m.session_id) return [{ kind: 'session_opened', sessionId: m.session_id }];
     if (m.subtype === 'task_started' && m.task_id && m.tool_use_id) {
       this.taskToAgent.set(m.task_id, m.tool_use_id);
     }

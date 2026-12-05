@@ -16,6 +16,31 @@ async function ready(): Promise<Awaited<ReturnType<typeof launch>>> {
 }
 
 test.describe('controls', () => {
+  test('a follow-up prompt continues the conversation until New session', async () => {
+    const { app, page } = await launch([{ kind: 'session_opened', sessionId: 'session-1' }, { kind: 'finished', summary: 'Done.' }]);
+    await setUp(page);
+    await stubFolderDialog(app, makeRepo());
+    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    const prompt = page.getByLabel('Prompt');
+    await expect(page.getByTestId('session')).toHaveText('New conversation');
+
+    await prompt.fill('remember pelican');
+    await prompt.press('Enter');
+    await expect(page.getByTestId('run-status')).toHaveText('completed');
+    await expect(page.getByTestId('session')).toContainText('Continues the conversation from “remember pelican”');
+
+    await prompt.fill('what was the word?');
+    await prompt.press('Enter');
+    await expect(page.getByTestId('run-log')).toContainText('run (continues the conversation): what was the word?');
+
+    await page.getByRole('button', { name: /New session/ }).click();
+    await expect(page.getByTestId('session')).toHaveText('New conversation');
+    await prompt.fill('something else');
+    await prompt.press('Enter');
+    await expect(page.getByTestId('run-log')).toContainText('Read-only run: something else');
+    await app.close();
+  });
+
   test('the prompt box: Enter runs, Shift+Enter breaks the line, IME Enter waits, ↑ recalls', async () => {
     const { app, page } = await ready();
     const prompt = page.getByLabel('Prompt');

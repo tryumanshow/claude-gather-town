@@ -2,7 +2,7 @@ import type { DomainEvent, EventEnvelope, PermissionDecision, RunMode } from '@t
 
 /** What an agent runtime reports while it works. Run lifecycle events belong to the core, not the runtime. */
 export type RuntimeEvent =
-  | Extract<DomainEvent, { kind: 'agent_message' | 'tool_used' | 'tool_result' | 'subagent_spawned' | 'subagent_completed' | 'usage_updated' }>
+  | Extract<DomainEvent, { kind: 'agent_message' | 'tool_used' | 'tool_result' | 'subagent_spawned' | 'subagent_completed' | 'usage_updated' | 'session_opened' }>
   | { kind: 'finished'; summary: string };
 
 export interface ToolGateRequest {
@@ -21,6 +21,8 @@ export interface AgentRunParams {
   maxUsd: number;
   /** Model for this run; the runtime's own default when absent. */
   model?: string;
+  /** Session to resume, continuing an earlier run's conversation. */
+  resume?: string;
   gate: ToolGate;
   signal: AbortSignal;
 }

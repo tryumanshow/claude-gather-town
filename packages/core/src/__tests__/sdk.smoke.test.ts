@@ -97,4 +97,19 @@ describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
     await done;
     expect(store.read(runId, 0).at(-1)?.event).toMatchObject({ kind: 'run_completed' });
   });
+
+  it('continues a conversation in a later run by resuming its session', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gather-resume-'));
+    const repo = join(root, 'repo');
+    execFileSync('git', ['init', '-q', repo]);
+    const { service, store } = smokeService(root, { maxTurns: 2, maxUsd: 0.25, timeoutMs: 90_000 });
+    const model = 'claude-haiku-5-5';
+    const first = await service.start({ prompt: 'Remember this code word for later: heron. Reply only OK.', mode: 'read', workspacePath: repo, model });
+    await first.done;
+    const second = await service.start({ prompt: 'What code word did I give you? Reply with the word only.', mode: 'read', workspacePath: repo, model, continueRunId: first.runId });
+    await second.done;
+    const events = store.read(second.runId, 0).map((e) => e.event);
+    expect(events[0]).toMatchObject({ kind: 'run_started', continuesRunId: first.runId });
+    expect(events.at(-1)).toMatchObject({ kind: 'run_completed', summary: expect.stringMatching(/heron/i) });
+  });
 });

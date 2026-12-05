@@ -41,6 +41,10 @@ export interface RunView {
   workspacePath: string;
   budget: Budget;
   model: Model | null;
+  /** The earlier run whose conversation this one continues. */
+  continuesRunId: string | null;
+  /** Whether Claude Code saved this run's conversation, so a later run can continue it. */
+  sessionSaved: boolean;
   /** Directory the agent runs in. */
   cwd: string;
   /** Files the run's agents touched, keyed by path relative to `cwd` when inside it. */
@@ -115,7 +119,7 @@ export const agentKey = (runId: string, agentId: string): string => `${runId}/${
 
 function logText(event: DomainEvent): string {
   switch (event.kind) {
-    case 'run_started': return `${event.mode === 'write' ? 'Write' : 'Read-only'} run: ${event.prompt}`;
+    case 'run_started': return `${event.mode === 'write' ? 'Write' : 'Read-only'} run${event.continuesRunId ? ' (continues the conversation)' : ''}: ${event.prompt}`;
     case 'agent_message': return event.text;
     case 'tool_used': return event.summary;
     case 'tool_result': return event.isError ? `✗ ${event.preview}` : event.preview;
@@ -124,6 +128,7 @@ function logText(event: DomainEvent): string {
     case 'permission_requested': return `Asks to use ${event.summary}`;
     case 'permission_decided': return `${event.decision === 'allow' ? 'Allowed' : 'Denied'} by ${event.decidedBy}${event.ruleId ? ` (${event.ruleId})` : ''}`;
     case 'usage_updated': return `${event.turns} turns, $${event.costUsd.toFixed(4)}`;
+    case 'session_opened': return 'Conversation saved; the next prompt can continue it.';
     case 'workspace_resolved': return `${event.action} → ${event.outcome}. ${event.detail}`.trim();
     case 'run_completed': return event.summary;
     case 'run_failed': return `${event.reason}: ${event.message}`;
@@ -184,7 +189,7 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
         runs: {
           ...state.runs,
           [runId]: {
-            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget, model: event.model ?? null, cwd: event.cwd, files: {},
+            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget, model: event.model ?? null, continuesRunId: event.continuesRunId ?? null, sessionSaved: false, cwd: event.cwd, files: {},
             startedAt: at, status: 'running', summary: null, failure: null, usage: { turns: 0, costUsd: 0 }, resolution: null,
           },
         },
@@ -226,6 +231,8 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
     }
     case 'usage_updated':
       return setRun(state, runId, { usage: { turns: event.turns, costUsd: event.costUsd } });
+    case 'session_opened':
+      return setRun(state, runId, { sessionSaved: true });
     case 'workspace_resolved':
       return setRun(state, runId, { resolution: { action: event.action, outcome: event.outcome, detail: event.detail } });
     case 'run_completed':

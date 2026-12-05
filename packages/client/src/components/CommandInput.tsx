@@ -12,6 +12,9 @@ interface Props {
   disabledReason?: string;
   /** Earlier prompts, oldest first; ↑ and ↓ step through them. */
   history: readonly string[];
+  /** The prompt of the run the next one continues, or null for a new conversation. */
+  continuing: string | null;
+  onNewSession: () => void;
   onSubmit: (prompt: string, mode: RunMode, model: Model) => void;
 }
 
@@ -30,7 +33,7 @@ function savedModel(): Model {
  * first or last line recall earlier prompts. Read-only runs touch nothing; write runs work in their
  * own worktree.
  */
-export function CommandInput({ disabled, disabledReason, history, onSubmit }: Props) {
+export function CommandInput({ disabled, disabledReason, history, continuing, onNewSession, onSubmit }: Props) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState<RunMode>('read');
   const [model, setModel] = useState<Model>(savedModel);
@@ -82,9 +85,20 @@ export function CommandInput({ disabled, disabledReason, history, onSubmit }: Pr
   };
 
   return (
+    <div style={{ borderTop: `1px solid ${color.border}`, background: color.panel }}>
+    <div data-testid="session" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px 0', fontSize: 11, color: color.muted }}>
+      {continuing ? (
+        <>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>⟲ Continues the conversation from “{continuing}”</span>
+          <button type="button" onClick={onNewSession} style={{ ...button(color.muted), padding: '2px 8px', fontSize: 11 }}>🔄 New session</button>
+        </>
+      ) : (
+        <span>New conversation</span>
+      )}
+    </div>
     <form
       onSubmit={(e) => { e.preventDefault(); submit(); }}
-      style={{ display: 'flex', alignItems: 'flex-end', gap: 8, padding: 12, borderTop: `1px solid ${color.border}`, background: color.panel }}
+      style={{ display: 'flex', alignItems: 'flex-end', gap: 8, padding: 12 }}
     >
       <div role="radiogroup" aria-label="Run mode" style={{ display: 'flex', gap: 4 }}>
         {(['read', 'write'] as const).map((m) => (
@@ -130,5 +144,6 @@ export function CommandInput({ disabled, disabledReason, history, onSubmit }: Pr
       />
       <button type="submit" disabled={disabled || !text.trim()} style={button(color.accent, true)}>Run</button>
     </form>
+    </div>
   );
 }

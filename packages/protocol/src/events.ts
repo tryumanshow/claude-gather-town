@@ -42,6 +42,13 @@ export const DomainEvent = z.discriminatedUnion('kind', [
     budget: Budget,
     /** Absent when the run used Claude Code's default model. */
     model: Model.optional(),
+    /** The run whose conversation this one continues (its Claude Code session was resumed). */
+    continuesRunId: z.string().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('session_opened'),
+    /** Claude Code session id; a later run resumes it to continue the conversation. */
+    sessionId: z.string().min(1),
   }),
   z.strictObject({
     kind: z.literal('agent_message'),

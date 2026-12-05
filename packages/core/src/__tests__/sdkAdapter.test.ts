@@ -81,6 +81,10 @@ describe('SdkEventMapper', () => {
     expect(event).toMatchObject({ summary: 'Read: src/config.ts', filePath: '/work/repo/src/config.ts' });
   });
 
+  it("records the Claude Code session id from the init message, so a later run can resume it", () => {
+    expect(new SdkEventMapper().map(msg({ type: 'system', subtype: 'init', session_id: 'abc-123' }))).toEqual([{ kind: 'session_opened', sessionId: 'abc-123' }]);
+  });
+
   it('ends a successful result with usage and the final summary', () => {
     expect(new SdkEventMapper().map(result({ subtype: 'success', result: ' Done. ' }))).toEqual([
       { kind: 'usage_updated', turns: 3, costUsd: 0.12 },

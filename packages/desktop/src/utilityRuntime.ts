@@ -19,7 +19,7 @@ export class UtilityProcessRuntime implements AgentRuntime {
     private readonly resolveSpec: () => RuntimeSpec,
   ) {}
 
-  async *run({ prompt, cwd, maxTurns, maxUsd, model, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
+  async *run({ prompt, cwd, maxTurns, maxUsd, model, resume, gate, signal }: AgentRunParams): AsyncIterable<RuntimeEvent> {
     const spec = this.resolveSpec();
     const child = utilityProcess.fork(this.hostScript, [], { serviceName: 'Gather Agent Host', stdio: 'inherit' });
     const post = (m: MainToHost): void => child.postMessage(m);
@@ -57,7 +57,7 @@ export class UtilityProcessRuntime implements AgentRuntime {
     };
     signal.addEventListener('abort', onAbort, { once: true });
 
-    child.once('spawn', () => post({ type: 'start', runtime: spec, params: { prompt, cwd, maxTurns, maxUsd, ...(model ? { model } : {}) } }));
+    child.once('spawn', () => post({ type: 'start', runtime: spec, params: { prompt, cwd, maxTurns, maxUsd, ...(model ? { model } : {}), ...(resume ? { resume } : {}) } }));
 
     try {
       while (true) {

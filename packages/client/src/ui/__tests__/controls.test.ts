@@ -1,7 +1,7 @@
 import type { DomainEvent, EventEnvelope } from '@theater/protocol';
 import { describe, expect, it } from 'vitest';
 import { project } from '../../world/worldState.ts';
-import { clampSplit, followsBottom, historyStep, promptHistory, windowTitle } from '../controls.ts';
+import { clampSplit, continuation, followsBottom, historyStep, promptHistory, windowTitle } from '../controls.ts';
 
 const BUDGET = { maxTurns: 10, maxUsd: 1, timeoutMs: 1000 };
 const started = (prompt: string): DomainEvent => ({ kind: 'run_started', prompt, mode: 'read', workspacePath: '/r', cwd: '/r', budget: BUDGET });
@@ -54,6 +54,20 @@ describe('windowTitle', () => {
     expect(windowTitle(world)).toBe('(2) running · Claude Gather Town');
     const done = project([...[envelope('r', 1, started('x'), 1)], envelope('r', 2, { kind: 'run_completed', summary: 'ok' }, 2)]);
     expect(windowTitle(done)).toBe('completed · Claude Gather Town');
+  });
+});
+
+describe('continuation', () => {
+  it("continues the newest run in this workspace that saved a session; none for another folder or a new session", () => {
+    const session: DomainEvent = { kind: 'session_opened', sessionId: 's' };
+    const world = project([
+      envelope('a', 1, started('one'), 1), envelope('a', 2, session, 2),
+      envelope('b', 1, started('two'), 3),
+    ]);
+    expect(continuation(world, '/r')).toBe('a');
+    expect(continuation(world, '/elsewhere')).toBeNull();
+    const later = project([envelope('a', 1, started('one'), 1), envelope('a', 2, session, 2), envelope('c', 1, started('three'), 4), envelope('c', 2, session, 5)]);
+    expect(continuation(later, '/r')).toBe('c');
   });
 });
 

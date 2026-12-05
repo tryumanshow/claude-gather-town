@@ -1,9 +1,15 @@
 import { DomainEvent, ModelAuth, PermissionDecision } from '@theater/protocol';
+import type { RuntimeEvent } from '@theater/core';
 import { z } from 'zod';
 
 /** Messages between the main process and an agent host utility process. Validated on both ends. */
 
-const RUNTIME_EVENT_KINDS = new Set(['agent_message', 'tool_used', 'tool_result', 'subagent_spawned', 'subagent_completed', 'usage_updated']);
+/** Every kind a runtime may send besides `finished`; the type makes a kind added in core fail to compile here. */
+const RUNTIME_EVENT_KIND: Record<Exclude<RuntimeEvent['kind'], 'finished'>, true> = {
+  agent_message: true, tool_used: true, tool_result: true, subagent_spawned: true, subagent_completed: true,
+  usage_updated: true, session_opened: true,
+};
+const RUNTIME_EVENT_KINDS: ReadonlySet<string> = new Set(Object.keys(RUNTIME_EVENT_KIND));
 
 const RuntimeEventSchema = z.union([
   DomainEvent.refine((e) => RUNTIME_EVENT_KINDS.has(e.kind), { message: 'not a runtime event kind' }),
@@ -32,6 +38,7 @@ export const MainToHost = z.discriminatedUnion('type', [
       maxTurns: z.number().int().positive(),
       maxUsd: z.number().positive(),
       model: z.string().optional(),
+      resume: z.string().optional(),
     }),
   }),
   z.strictObject({ type: z.literal('gate_reply'), id: z.number().int(), decision: PermissionDecision }),

@@ -23,6 +23,8 @@ export interface StartRunInput {
   mode: RunMode;
   workspacePath: string;
   model?: Model;
+  /** An earlier run whose conversation this one continues, if it saved a session. */
+  continueRunId?: string;
 }
 
 interface Failure {
@@ -69,10 +71,20 @@ export class RunService {
     return this.active.has(runId);
   }
 
+  /** The last Claude Code session a run opened, if any. */
+  private sessionOf(runId: string): string | undefined {
+    let session: string | undefined;
+    for (const { event } of this.deps.store.read(runId, 0)) {
+      if (event.kind === 'session_opened') session = event.sessionId;
+    }
+    return session;
+  }
+
   /** Records `run_started` and begins the run. `done` settles once a terminal event is recorded. */
   async start(input: StartRunInput): Promise<{ runId: string; done: Promise<void> }> {
     const runId = this.deps.ids.next();
     const { cwd } = await this.deps.workspaces.prepare(runId, input.workspacePath, input.mode);
+    const resume = input.continueRunId ? this.sessionOf(input.continueRunId) : undefined;
     this.record(runId, {
       kind: 'run_started',
       prompt: input.prompt,
@@ -81,6 +93,7 @@ export class RunService {
       cwd,
       budget: this.deps.budget,
       ...(input.model ? { model: input.model } : {}),
+      ...(resume ? { continuesRunId: input.continueRunId } : {}),
     });
 
     const controller = new AbortController();
@@ -94,7 +107,7 @@ export class RunService {
     };
     this.active.set(runId, { controller, fail });
 
-    const done = this.execute(runId, input, cwd, controller.signal, fail, () => failure);
+    const done = this.execute(runId, input, cwd, resume, controller.signal, fail, () => failure);
     return { runId, done };
   }
 
@@ -161,6 +174,7 @@ export class RunService {
     runId: string,
     input: StartRunInput,
     cwd: string,
+    resume: string | undefined,
     signal: AbortSignal,
     fail: (f: Failure) => void,
     currentFailure: () => Failure | null,
@@ -174,7 +188,7 @@ export class RunService {
 
     try {
       const gate = this.makeGate(runId, input.mode, cwd, signal);
-      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, model: input.model, gate, signal };
+      const params = { prompt: input.prompt, cwd, maxTurns: budget.maxTurns, maxUsd: budget.maxUsd, model: input.model, resume, gate, signal };
       for await (const event of runtime.run(params)) {
         if (currentFailure()) break;
         if (event.kind === 'finished') {
