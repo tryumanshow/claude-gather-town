@@ -46,10 +46,9 @@ export class WorldScene extends Phaser.Scene {
 
   // What the scene currently shows, per agent key; reconcile() animates the difference to the next model.
   private shown: Map<string, SceneAgent> = new Map();
-  /** Agent the camera follows; null means the player. */
-  private cameraOn: string | null = null;
-  /** Focused agent at the moment the user walked away from it; the camera waits for the next one. */
-  private releasedFocus: string | null = null;
+  /** The agent that acted last, marked so the eye finds it on the whole map. */
+  private focusKey: string | null = null;
+  private focusMarker: Phaser.GameObjects.Text | null = null;
 
   constructor() {
     super({ key: 'WorldScene' });
@@ -687,18 +686,25 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
+  /** The whole office stays in view, refitted whenever the canvas is resized. */
   private setupCamera() {
-    const worldWidth = MAP_WIDTH * TILE_SIZE;
-    const worldHeight = MAP_HEIGHT * TILE_SIZE;
+    this.fitCameraToWorld();
+    const onResize = (): void => this.fitCameraToWorld();
+    this.scale.on('resize', onResize);
+    this.events.once('shutdown', () => this.scale.off('resize', onResize));
 
-    this.cameras.main.setBounds(0, 0, worldWidth, worldHeight);
-    this.cameras.main.setZoom(2);
+    this.focusMarker = this.add.text(0, 0, '▼', { fontSize: '18px', color: '#FFD54F', stroke: '#000000', strokeThickness: 3 })
+      .setOrigin(0.5, 1)
+      .setDepth(50)
+      .setVisible(false);
+  }
 
-    // Camera follows the player character smoothly with deadzone to prevent jitter
-    this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
-    this.cameras.main.setDeadzone(40, 30);
-
-    // Mouse wheel zoom functionality removed to prevent zoom-in/out via scroll
+  /** Keeps the marker bobbing above the focused agent, or hidden when there is none. */
+  private updateFocusMarker(time: number) {
+    if (!this.focusMarker) return;
+    const target = this.focusKey ? this.agents.get(this.focusKey)?.container : undefined;
+    this.focusMarker.setVisible(target !== undefined);
+    if (target) this.focusMarker.setPosition(target.x, target.y - 44 + Math.sin(time / 180) * 3);
   }
 
 
@@ -736,18 +742,7 @@ export class WorldScene extends Phaser.Scene {
       }
       this.shown.set(agent.key, agent);
     }
-    const focus = model.find((a) => a.focused)?.key ?? null;
-    if (focus !== this.releasedFocus) this.releasedFocus = null;
-    this.followCamera(this.releasedFocus === null ? focus : null);
-  }
-
-  /** Points the camera at an agent, or back at the player for null. */
-  private followCamera(agentKey: string | null) {
-    const target = agentKey ? this.agents.get(agentKey)?.container : undefined;
-    const next = target ? agentKey : null;
-    if (next === this.cameraOn) return;
-    this.cameraOn = next;
-    this.cameras.main.startFollow(target ?? this.player, true, 0.08, 0.08);
+    this.focusKey = model.find((a) => a.focused)?.key ?? null;
   }
 
   private spawnAgent(payload: AgentSpawnPayload) {
@@ -1188,8 +1183,9 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
-  update(_time: number, delta: number) {
+  update(time: number, delta: number) {
     if (!this.alive) return;
+    this.updateFocusMarker(time);
 
     // === Player movement (arrow keys + WASD) ===
     const dt = delta / 1000;
@@ -1218,11 +1214,6 @@ export class WorldScene extends Phaser.Scene {
     }
 
     if (vx !== 0 || vy !== 0) {
-      // Walking takes the camera back until another agent acts.
-      if (this.cameraOn !== null) {
-        this.releasedFocus = this.cameraOn;
-        this.followCamera(null);
-      }
       // Free movement (no collision) — clamp to world bounds
       const worldW = MAP_WIDTH * TILE_SIZE;
       const worldH = MAP_HEIGHT * TILE_SIZE;

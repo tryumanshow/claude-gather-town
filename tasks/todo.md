@@ -169,7 +169,8 @@
 
 ### 결정 반영 (카메라, runAsNode, CI 실제 API, 서명 준비)
 
-- 카메라: run 중에는 마지막으로 행동한 에이전트를 따라감. 방향키로 걸으면 카메라를 플레이어로 되돌리고, 다른 에이전트가 행동할 때까지 다시 뺏지 않음. run 이 끝나면 플레이어로. 포커스 계산은 순수 함수(`sceneModel` 의 `focused`)이고 테스트로 고정, 스크린샷 두 장으로 실제 동작 확인
+- 카메라: 맵 전체를 한 화면에 고정(창 크기 바뀌면 다시 맞춤). run 중 마지막으로 행동한 에이전트 머리 위에 ▼ 표시. 포커스 계산은 순수 함수(`sceneModel` 의 `focused`)이고 테스트로 고정
+  - 처음엔 "마지막 에이전트를 따라가는 2배 확대 카메라"로 했다가, 맵이 한눈에 안 들어온다는 피드백으로 전체 보기로 바꿈. 원래 앱이 전체로 보였던 건 기본 배경 일러스트(P5 에서 삭제)를 화면에 맞춰 띄웠기 때문
 - runAsNode: 감수하는 위험으로 ARCHITECTURE 에 기록, 서명 이후 재검토
 - CI `live` job: main 에 push 될 때만, `ANTHROPIC_API_KEY` secret 으로 실제 API 테스트. secret 이 없으면 테스트가 스스로 건너뜀
 - 서명 준비: `release.yml` (태그 `v*` → OS 3개 설치 파일 → draft GitHub release). secret 이 생기면 서명·공증이 자동으로 켜지고, 없으면 서명 없이 빌드. electron-builder `publish: github`

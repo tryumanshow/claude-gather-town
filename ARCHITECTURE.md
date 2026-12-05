@@ -48,7 +48,7 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 | The agent sees no user configuration: `settingSources: []`, a private `CLAUDE_CONFIG_DIR`, and from the user's environment only `PATH`, `HOME`, `TMPDIR`, `LANG` (plus the AWS variables a Bedrock login needs; Vertex uses the gcloud credentials under `HOME`). An OAuth token is never passed. | `sdkAdapter.test.ts` (`buildRuntimeEnv`) |
 | Credentials are encrypted at rest with the OS keychain and never sent to the renderer. | `secretStore.test.ts`, e2e "first run asks for credentials ... stores them encrypted" |
 | Characters are real agents only: the lead and the subagents it starts. Personas (`client/src/world/personas.ts`) decide looks and desks, not behaviour. | `world.test.ts` |
-| While a run is going, the camera follows the agent that acted last. Walking the player takes the camera back until another agent acts; when the run ends it returns to the player. | `world.test.ts` (focus) |
+| The whole office is always in view. While a run is going, the agent that acted last is marked. | `world.test.ts` (focus) |
 | `core` has no Electron dependency; domain code depends on nothing outside it. | `npm run lint:deps` (dependency-cruiser) |
 
 ## Packaging
