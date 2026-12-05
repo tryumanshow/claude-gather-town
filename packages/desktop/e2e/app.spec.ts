@@ -160,7 +160,7 @@ test.describe('ui', () => {
     await page.keyboard.press('y');
 
     await expect(page.getByTestId('run-status')).toHaveText('completed');
-    await expect(page.getByTestId('agent-list')).toContainText('jordan');
+    await expect(page.getByTestId('agent-list')).toContainText(/jordan/i);
     await expect(page.getByTestId('run-log')).toContainText('Allowed by user');
     await expect(page.getByTestId('run-log')).toContainText('All done.');
 

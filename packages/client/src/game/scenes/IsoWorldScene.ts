@@ -47,6 +47,24 @@ const STATE_ICON: Record<SceneState, string> = {
 
 interface Shade { top: number; left: number; right: number }
 
+const GRASS = 0x15291f;
+const CANOPY = [0x1f5a3a, 0x24693f, 0x2d7a49] as const;
+/** How far, in tiles, the grounds reach past the office: enough to fill any panel shape. */
+const GROUNDS = 40;
+/** The street runs along the office's east side, this many tiles out. */
+const STREET = { from: MAP_WIDTH + 5, to: MAP_WIDTH + 8 };
+
+/** Deterministic pseudo-random numbers, so the grounds look the same on every launch. */
+function seeded(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /** Face colours of a box: a lit top, the base colour on the left, a darker right. */
 function shade(base: number, light = 1.12, dark = 0.72): Shade {
   const c = Phaser.Display.Color.IntegerToColor(base);
@@ -79,6 +97,7 @@ export class IsoWorldScene extends Phaser.Scene {
     SpriteGenerator.createAnimations(this);
     this.alive = true;
 
+    this.buildSurroundings();
     this.buildFloor();
     this.buildWalls();
     this.buildFurniture();
@@ -124,6 +143,81 @@ export class IsoWorldScene extends Phaser.Scene {
     g.generateTexture(key, TW, TH);
     g.destroy();
     return key;
+  }
+
+  /** Night grounds around the office: lawn, a pavement ring, a street, lamps and trees. Decoration only. */
+  private buildSurroundings(): void {
+    this.buildGround();
+    this.buildLamps();
+    this.buildTrees();
+  }
+
+  private buildGround(): void {
+    const ground = this.add.graphics().setDepth(-10);
+    const diamond = (x0: number, y0: number, x1: number, y1: number): Phaser.Math.Vector2[] =>
+      [isoPoint(x0, y0), isoPoint(x1, y0), isoPoint(x1, y1), isoPoint(x0, y1)].map((p) => new Phaser.Math.Vector2(p.x, p.y));
+
+    ground.fillStyle(GRASS, 1);
+    ground.fillPoints(diamond(-GROUNDS, -GROUNDS, MAP_WIDTH + GROUNDS, MAP_HEIGHT + GROUNDS), true);
+    ground.lineStyle(1, 0x2a4a38, 0.35);
+    for (let t = -GROUNDS; t <= MAP_WIDTH + GROUNDS; t += 2) {
+      const a = isoPoint(t, -GROUNDS);
+      const b = isoPoint(t, MAP_HEIGHT + GROUNDS);
+      ground.lineBetween(a.x, a.y, b.x, b.y);
+    }
+    for (let t = -GROUNDS; t <= MAP_HEIGHT + GROUNDS; t += 2) {
+      const a = isoPoint(-GROUNDS, t);
+      const b = isoPoint(MAP_WIDTH + GROUNDS, t);
+      ground.lineBetween(a.x, a.y, b.x, b.y);
+    }
+
+    ground.fillStyle(0x3a4050, 1);
+    ground.fillPoints(diamond(-2, -2, MAP_WIDTH + 2, MAP_HEIGHT + 2), true);
+    ground.fillStyle(0x23262f, 1);
+    ground.fillPoints(diamond(STREET.from, -GROUNDS, STREET.to, MAP_HEIGHT + GROUNDS), true);
+    ground.lineStyle(2, 0xd9c46a, 0.6);
+    const mid = (STREET.from + STREET.to) / 2;
+    for (let ty = -GROUNDS; ty < MAP_HEIGHT + GROUNDS; ty += 3) {
+      const a = isoPoint(mid, ty);
+      const b = isoPoint(mid, ty + 1.5);
+      ground.lineBetween(a.x, a.y, b.x, b.y);
+    }
+  }
+
+  /** Lamps along the pavement on the open (front) sides, each with a warm pool of light. */
+  private buildLamps(): void {
+    const lampSpots: Array<[number, number]> = [];
+    for (let tx = 2; tx < MAP_WIDTH; tx += 6) lampSpots.push([tx, MAP_HEIGHT + 1]);
+    for (let ty = 2; ty < MAP_HEIGHT; ty += 6) lampSpots.push([MAP_WIDTH + 1, ty]);
+    for (const [lx, ly] of lampSpots) {
+      const { x, y } = isoPoint(lx, ly);
+      this.add.ellipse(x, y, 90, 45, 0xffd27a, 0.12).setDepth(-8);
+      this.add.rectangle(x, y, 3, 34, 0x2b2f3a).setOrigin(0.5, 1).setDepth(y);
+      this.add.circle(x, y - 36, 5, 0xffe3a3).setDepth(y + 0.1);
+    }
+  }
+
+  /** Trees scattered over the lawn, clear of the pavement and the street. */
+  private buildTrees(): void {
+    const random = seeded(7);
+    const onStreet = (tx: number): boolean => tx > STREET.from - 1.5 && tx < STREET.to + 1.5;
+    const nearOffice = (tx: number, ty: number): boolean => tx > -4 && tx < MAP_WIDTH + 3 && ty > -4 && ty < MAP_HEIGHT + 3;
+    let placed = 0;
+    while (placed < 160) {
+      const tx = -GROUNDS + 2 + random() * (MAP_WIDTH + GROUNDS * 2 - 4);
+      const ty = -GROUNDS + 2 + random() * (MAP_HEIGHT + GROUNDS * 2 - 4);
+      if (onStreet(tx) || nearOffice(tx, ty)) continue;
+      placed++;
+      const { x, y } = isoPoint(tx, ty);
+      // Behind the back walls a tree must stay under them; in front it sorts by screen position.
+      const depth = tx < 0 || ty < 0 ? 0.5 : y;
+      const size = 0.8 + random() * 0.6;
+      this.add.ellipse(x, y, 34 * size, 14 * size, 0x000000, 0.25).setDepth(depth);
+      this.add.rectangle(x, y, 5 * size, 16 * size, 0x5a3b28).setOrigin(0.5, 1).setDepth(depth);
+      this.add.circle(x, y - 26 * size, 15 * size, CANOPY[0]).setDepth(depth + 0.01);
+      this.add.circle(x - 8 * size, y - 20 * size, 11 * size, CANOPY[1]).setDepth(depth + 0.02);
+      this.add.circle(x + 7 * size, y - 31 * size, 10 * size, CANOPY[2]).setDepth(depth + 0.03);
+    }
   }
 
   private buildFloor(): void {
@@ -281,7 +375,7 @@ export class IsoWorldScene extends Phaser.Scene {
       const pad = 16;
       cam.setZoom(Math.min((this.scale.width - pad * 2) / WORLD_W, (this.scale.height - pad * 2) / WORLD_H));
       cam.centerOn(WORLD_W / 2, WORLD_H / 2);
-      cam.setBackgroundColor(0x141826);
+      cam.setBackgroundColor(GRASS);
     };
     fit();
     this.scale.on('resize', fit);

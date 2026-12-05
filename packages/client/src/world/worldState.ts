@@ -37,12 +37,32 @@ export interface RunView {
   workspacePath: string;
   budget: Budget;
   model: Model | null;
+  /** Directory the agent runs in. */
+  cwd: string;
+  /** Files the run's agents touched, keyed by path relative to `cwd` when inside it. */
+  files: Readonly<Record<string, FileTouch>>;
   startedAt: string;
   status: RunStatus;
   summary: string | null;
   failure: { reason: RunFailureReason; message: string } | null;
   usage: { turns: number; costUsd: number };
   resolution: { action: 'merge' | 'discard'; outcome: string; detail: string } | null;
+}
+
+/** How a run touched a file; a write outranks a read. */
+export interface FileTouch {
+  access: 'read' | 'write';
+  /** The agent that touched it last at this access level. */
+  agentKey: string;
+  seq: number;
+}
+
+const WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+
+/** `path` relative to `dir` when inside it (either separator); otherwise unchanged. */
+function relativeTo(path: string, dir: string): string {
+  const sep = path[dir.length];
+  return path.startsWith(dir) && (sep === '/' || sep === '\\') ? path.slice(dir.length + 1) : path;
 }
 
 export interface PermissionView {
@@ -128,6 +148,16 @@ function setRun(state: WorldState, runId: string, patch: Partial<RunView>): Worl
   return { ...state, runs: { ...state.runs, [runId]: { ...current, ...patch } } };
 }
 
+/** Adds a tool's file to its run's list; a read never downgrades a file already written. */
+function recordFile(state: WorldState, runId: string, agentKey: string, seq: number, tool: string, filePath: string | undefined): WorldState {
+  const run = state.runs[runId];
+  if (!run || !filePath) return state;
+  const path = relativeTo(filePath, run.cwd);
+  const access = WRITE_TOOLS.has(tool) ? 'write' : 'read';
+  if (access === 'read' && run.files[path]?.access === 'write') return state;
+  return { ...state, runs: { ...state.runs, [runId]: { ...run, files: { ...run.files, [path]: { access, agentKey, seq } } } } };
+}
+
 /** Ends a run: every agent still working stops, and its open prompts close. */
 function endRun(state: WorldState, runId: string, status: AgentStatus): WorldState {
   const agents = { ...state.agents };
@@ -150,7 +180,7 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
         runs: {
           ...state.runs,
           [runId]: {
-            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget, model: event.model ?? null,
+            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget, model: event.model ?? null, cwd: event.cwd, files: {},
             startedAt: at, status: 'running', summary: null, failure: null, usage: { turns: 0, costUsd: 0 }, resolution: null,
           },
         },
@@ -159,11 +189,13 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
     }
     case 'agent_message':
       return setAgent(state, key!, { lastMessage: { seq, text: event.text }, activity: 'talking' });
-    case 'tool_used':
-      return setAgent(state, key!, {
+    case 'tool_used': {
+      const touched = recordFile(state, runId, key!, seq, event.tool, event.filePath);
+      return setAgent(touched, key!, {
         activity: activityForTool(event.tool),
         lastTool: { seq, tool: event.tool, summary: event.summary, ...(event.filePath ? { filePath: event.filePath } : {}) },
       });
+    }
     case 'tool_result':
       return state;
     case 'subagent_spawned': {

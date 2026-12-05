@@ -32,6 +32,21 @@ describe('reduce', () => {
     expect(state.log.map((l) => l.kind)).toEqual(story.map((e) => e.kind));
   });
 
+  it('lists the files a run touched, relative to its directory, a write outranking a read', () => {
+    const state = project(run('r1', [
+      started(),
+      { kind: 'tool_used', agentId: 'lead', toolUseId: 't1', tool: 'Read', summary: 'Read: src/a.ts', filePath: '/wt/r1/src/a.ts' },
+      { kind: 'tool_used', agentId: 'lead', toolUseId: 't2', tool: 'Edit', summary: 'Edit: src/a.ts', filePath: '/wt/r1/src/a.ts' },
+      { kind: 'tool_used', agentId: 'lead', toolUseId: 't3', tool: 'Read', summary: 'Read: src/a.ts', filePath: '/wt/r1/src/a.ts' },
+      { kind: 'tool_used', agentId: 'lead', toolUseId: 't4', tool: 'Read', summary: 'Read: /etc/hosts', filePath: '/etc/hosts' },
+      { kind: 'tool_used', agentId: 'lead', toolUseId: 't5', tool: 'Bash', summary: 'Bash: ls' },
+    ]));
+    expect(state.runs.r1?.files).toEqual({
+      'src/a.ts': { access: 'write', agentKey: 'r1/lead', seq: 3 },
+      '/etc/hosts': { access: 'read', agentKey: 'r1/lead', seq: 5 },
+    });
+  });
+
   it('ignores duplicates and replays, so a resync cannot double-apply', () => {
     const envelopes = run('r1', story);
     const once = project(envelopes);

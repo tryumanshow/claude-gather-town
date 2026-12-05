@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AuthStatus, Model, ModelAuth, RunMode } from '@theater/protocol';
 import { PhaserGame } from './PhaserGame.tsx';
-import { AgentList } from './components/AgentList.tsx';
+import { RunSummary } from './components/RunSummary.tsx';
+import { TeamPanel } from './components/TeamPanel.tsx';
 import { CommandInput } from './components/CommandInput.tsx';
 import { PermissionDialog } from './components/PermissionDialog.tsx';
 import { RunBar } from './components/RunBar.tsx';
@@ -75,8 +76,9 @@ export default function App() {
           <PhaserGame />
         </div>
         <div style={{ flex: 2, minWidth: 360, display: 'flex', flexDirection: 'column', borderLeft: `1px solid ${color.border}` }}>
-          <AgentList agents={agents} />
+          <TeamPanel agents={agents} />
           <RunLog world={world} runId={run?.runId ?? null} />
+          {run && <RunSummary run={run} />}
           {workspace && (
             <div style={{ borderTop: `1px solid ${color.border}` }}>
               <button onClick={() => setShowTerminal((v) => !v)} style={{ width: '100%', padding: 6, background: 'transparent', color: color.muted, border: 'none', cursor: 'pointer', fontSize: 12 }}>
