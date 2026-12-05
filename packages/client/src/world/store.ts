@@ -31,6 +31,12 @@ export class WorldStore {
     return this.api.command({ commandId: crypto.randomUUID(), command });
   }
 
+  /** Every recorded event of one run, from the core's log (for viewing and replaying past runs). */
+  async events(runId: string): Promise<EventEnvelope[]> {
+    const result = await this.command({ kind: 'sync_events', runId, afterSeq: 0 });
+    return result.ok ? (result.events ?? []) : [];
+  }
+
   /** Subscribes first, then loads history, so nothing that happens in between is lost. */
   async start(): Promise<() => void> {
     const unsubscribe = this.api.onEvent((envelope) => this.receive(envelope));

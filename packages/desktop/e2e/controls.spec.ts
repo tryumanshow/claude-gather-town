@@ -16,6 +16,43 @@ async function ready(): Promise<Awaited<ReturnType<typeof launch>>> {
 }
 
 test.describe('controls', () => {
+  test('a past run can be opened, replayed at a chosen speed, and left for live', async () => {
+    const { app, page } = await launch([
+      { kind: 'agent_message', agentId: 'lead', text: 'Looking around.' },
+      { kind: 'subagent_spawned', agentId: 's1', parentAgentId: 'lead', personaId: 'jordan', description: 'help' },
+      { kind: 'subagent_completed', agentId: 's1', status: 'completed' },
+      { kind: 'finished', summary: 'Done.' },
+    ]);
+    await setUp(page);
+    await stubFolderDialog(app, makeRepo());
+    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    const prompt = page.getByLabel('Prompt');
+    for (const text of ['first task', 'second task']) {
+      await prompt.fill(text);
+      await prompt.press('Enter');
+      await expect(page.getByTestId('run-log')).toContainText(text);
+      await expect(page.getByTestId('run-status')).toHaveText('completed');
+    }
+
+    const firstRunId = await page.getByLabel('Past runs').locator('option').nth(2).getAttribute('value');
+    await page.getByLabel('Past runs').selectOption(firstRunId!);
+    const bar = page.getByTestId('replay-bar');
+    await expect(bar).toContainText('first task');
+    await expect(page.getByTestId('run-log')).toContainText('first task');
+    await expect(page.getByTestId('run-log')).not.toContainText('second task');
+
+    await page.getByLabel('Replay speed').selectOption('3');
+    await bar.getByRole('button', { name: /Replay/ }).click();
+    await expect(bar.getByRole('button', { name: /Pause/ })).toBeVisible();
+    await expect(page.getByTestId('replay-progress')).toHaveText(/^(\d+) \/ \1$/, { timeout: 15_000 });
+    await expect(bar.getByRole('button', { name: /Replay/ })).toBeVisible();
+
+    await bar.getByRole('button', { name: 'Back to live' }).click();
+    await expect(bar).toHaveCount(0);
+    await expect(page.getByTestId('run-log')).toContainText('second task');
+    await app.close();
+  });
+
   test("the agents' task list shows as a board that moves as they work", async () => {
     const { app, page } = await launch([
       { kind: 'board_task', agentId: 'lead', taskId: '1', subject: 'Design the form', status: 'pending' },

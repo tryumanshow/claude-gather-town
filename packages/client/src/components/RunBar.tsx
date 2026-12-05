@@ -1,6 +1,7 @@
 import type { RunView } from '../world/worldState.ts';
 import { button, color } from '../ui/theme.ts';
 import { MODEL_LABEL } from '../ui/models.ts';
+import type { RunChoice } from '../ui/replay.ts';
 
 interface Props {
   workspace: string | null;
@@ -10,12 +11,15 @@ interface Props {
   onResolve: (runId: string, action: 'merge' | 'discard') => void;
   onSettings: () => void;
   onHelp: () => void;
+  /** Past runs, newest first, to look at or replay. */
+  runs: readonly RunChoice[];
+  onView: (runId: string) => void;
 }
 
 const STATUS_COLOR = { running: color.warn, completed: color.ok, failed: color.error } as const;
 
 /** Workspace, the focused run's status and budget, and the actions that apply to it right now. */
-export function RunBar({ workspace, run, onPickWorkspace, onCancel, onResolve, onSettings, onHelp }: Props) {
+export function RunBar({ workspace, run, onPickWorkspace, onCancel, onResolve, onSettings, onHelp, runs, onView }: Props) {
   const needsResolution = run?.mode === 'write' && run.status !== 'running' && (!run.resolution || run.resolution.outcome === 'conflict');
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 12px', borderBottom: `1px solid ${color.border}`, background: color.panel, fontSize: 12 }}>
@@ -42,6 +46,17 @@ export function RunBar({ workspace, run, onPickWorkspace, onCancel, onResolve, o
         </>
       )}
       <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+        {runs.length > 0 && (
+          <select
+            aria-label="Past runs"
+            value=""
+            onChange={(e) => { if (e.target.value) onView(e.target.value); }}
+            style={{ background: '#0b0b18', color: color.text, border: `1px solid ${color.border}`, borderRadius: 6, padding: '3px 6px', maxWidth: 220 }}
+          >
+            <option value="">🕘 Past runs…</option>
+            {runs.map((r) => <option key={r.runId} value={r.runId}>{r.startedAt.slice(5, 16).replace('T', ' ')} · {r.status} · {r.label.slice(0, 40)}</option>)}
+          </select>
+        )}
         <button onClick={onHelp} aria-label="Help" title="Help (H)" style={button(color.muted)}>?</button>
         <button onClick={onSettings} aria-label="Settings" title="Change model credentials" style={button(color.muted)}>⚙️</button>
       </span>

@@ -55,6 +55,7 @@ How Claude Gather Town is put together, and the rules a change must keep. Each r
 | Credentials are encrypted at rest with the OS keychain and never sent to the renderer. | `secretStore.test.ts`, e2e "first run asks for credentials ... stores them encrypted" |
 | Characters that move and talk are real agents only: the lead and the subagents it starts. Teammates no agent is using sit idle at their desks, dimmed and unnamed, as decoration; an agent takes over its persona's character. Personas (`client/src/world/personas.ts`) decide looks and desks, not behaviour. | `world.test.ts` (idle team, one character per persona) |
 | The office has only rooms agents use: each activity's room (`ZONE_FOR_ACTIVITY`), the team desks, and the user's desk, where agents waiting for permission go. Agents stand at each room's spots, clear of its furniture. The user's own character walks with the arrow keys or WASD. | `world.test.ts` (`zoneSlot`), `player.test.ts` |
+| A past run can be opened from the run bar and replayed at 0.5 to 3 times speed: the renderer projects that run's events up to the replay position (long waits shortened to 2 s), so a replay is the same projection as live. | `replay.test.ts`, e2e controls (past run) |
 | The whole office is always in view, drawn in isometric 2.5D from the same scene model. While a run is going, the agent that acted last is marked. | `world.test.ts` (focus) |
 | `core` has no Electron dependency; domain code depends on nothing outside it. | `npm run lint:deps` (dependency-cruiser) |
 
