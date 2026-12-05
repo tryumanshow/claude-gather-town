@@ -25,6 +25,8 @@ describe('DEFAULT_POLICY', () => {
     ['stop a subagent', 'TaskStop', { task_id: 't1' }, 'allow', 'delegate'],
     ['update the plan', 'TodoWrite', { todos: [] }, 'allow', 'bookkeeping'],
     ['load a tool schema', 'ToolSearch', { query: 'select:Agent' }, 'allow', 'bookkeeping'],
+    ['add a task to the board', 'TaskCreate', { subject: 'x' }, 'allow', 'bookkeeping'],
+    ['move a task on the board', 'TaskUpdate', { taskId: '1', status: 'completed' }, 'allow', 'bookkeeping'],
     ['unknown tool', 'SomeMcpTool', {}, 'ask', 'default'],
   ])('%s', (_label, tool, input, verdict, ruleId) => {
     expect(decide(tool, input)).toEqual({ verdict, ruleId });

@@ -63,6 +63,16 @@ export const DomainEvent = z.discriminatedUnion('kind', [
     text: z.string().min(1),
   }),
   z.strictObject({
+    kind: z.literal('board_task'),
+    agentId: AgentId,
+    /** The id Claude Code gave the task in its task list. */
+    taskId: z.string(),
+    /** Set when the task is created or renamed. */
+    subject: z.string().optional(),
+    /** Set when the task is created or moved. */
+    status: z.enum(['pending', 'in_progress', 'completed', 'deleted']).optional(),
+  }),
+  z.strictObject({
     kind: z.literal('session_opened'),
     /** Claude Code session id; a later run resumes it to continue the conversation. */
     sessionId: z.string().min(1),

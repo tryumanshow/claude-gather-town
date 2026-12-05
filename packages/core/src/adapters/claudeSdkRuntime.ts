@@ -30,7 +30,7 @@ const DELEGATION_TOOLS: ReadonlySet<string> = new Set(['Task', 'Agent', 'TaskOut
 
 export const RUN_TOOLS: readonly string[] = [
   'AskUserQuestion', 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch',
-  'Task', 'Agent', 'TaskOutput', 'TaskStop', 'TodoWrite', 'ToolSearch',
+  'Task', 'Agent', 'TaskOutput', 'TaskStop', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'ToolSearch',
 ];
 
 /** Process environment for the Claude Code child: only what it needs, never the user's OAuth token. */

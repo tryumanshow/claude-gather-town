@@ -50,7 +50,7 @@ const STATE_RING: Partial<Record<SceneState, number>> = { thinking: 0x9b59b6, ac
 
 const TOOL_ICON: Record<string, string> = {
   Read: '📖', Edit: '✏️', Write: '📝', NotebookEdit: '📓', Bash: '💻', Grep: '🔍', Glob: '📂',
-  WebSearch: '🌐', WebFetch: '📡', Task: '✨', Agent: '✨', TaskOutput: '📥', TaskStop: '⏹', TodoWrite: '📋', ToolSearch: '🧰',
+  WebSearch: '🌐', WebFetch: '📡', Task: '✨', Agent: '✨', TaskOutput: '📥', TaskStop: '⏹', TodoWrite: '📋', TaskCreate: '📋', TaskUpdate: '✅', TaskList: '📋', TaskGet: '📋', ToolSearch: '🧰',
 };
 
 /** How close (screen pixels at zoom 1) your character must be for a name tag to light up. */

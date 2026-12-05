@@ -226,6 +226,26 @@ describe('questions from the lead', () => {
   });
 });
 
+describe('task board', () => {
+  it("keeps the run's task list: created in order, moved by updates, gone when deleted", () => {
+    const events: DomainEvent[] = [
+      started(),
+      { kind: 'board_task', agentId: 'lead', taskId: '1', subject: 'Design the form', status: 'pending' },
+      { kind: 'board_task', agentId: 'lead', taskId: '2', subject: 'Wire the API', status: 'pending' },
+      { kind: 'board_task', agentId: 'lead', taskId: '3', subject: 'Scrap me', status: 'pending' },
+      { kind: 'board_task', agentId: 'lead', taskId: '1', status: 'completed' },
+      { kind: 'board_task', agentId: 'lead', taskId: '2', status: 'in_progress' },
+      { kind: 'board_task', agentId: 'lead', taskId: '3', status: 'deleted' },
+    ];
+    const state = project(run('r1', events));
+    expect(state.runs.r1?.board).toEqual([
+      { taskId: '1', subject: 'Design the form', status: 'completed', agentKey: 'r1/lead' },
+      { taskId: '2', subject: 'Wire the API', status: 'in_progress', agentKey: 'r1/lead' },
+    ]);
+    expect(state.log.find((l) => l.seq === 5)?.text).toBe('Task done: Design the form');
+  });
+});
+
 describe('team roster', () => {
   it('has a persona on the map for every teammate the lead can call', () => {
     for (const member of TEAM) expect(PERSONAS.map((p) => p.id)).toContain(member.id);

@@ -7,7 +7,7 @@ import { z } from 'zod';
 /** Every kind a runtime may send besides `finished`; the type makes a kind added in core fail to compile here. */
 const RUNTIME_EVENT_KIND: Record<Exclude<RuntimeEvent['kind'], 'finished'>, true> = {
   agent_message: true, tool_used: true, tool_result: true, subagent_spawned: true, subagent_completed: true,
-  usage_updated: true, session_opened: true,
+  usage_updated: true, session_opened: true, board_task: true,
 };
 const RUNTIME_EVENT_KINDS: ReadonlySet<string> = new Set(Object.keys(RUNTIME_EVENT_KIND));
 

@@ -16,6 +16,26 @@ async function ready(): Promise<Awaited<ReturnType<typeof launch>>> {
 }
 
 test.describe('controls', () => {
+  test("the agents' task list shows as a board that moves as they work", async () => {
+    const { app, page } = await launch([
+      { kind: 'board_task', agentId: 'lead', taskId: '1', subject: 'Design the form', status: 'pending' },
+      { kind: 'board_task', agentId: 'lead', taskId: '2', subject: 'Wire the API', status: 'pending' },
+      { kind: 'board_task', agentId: 'lead', taskId: '1', status: 'completed' },
+      { kind: 'board_task', agentId: 'lead', taskId: '2', status: 'in_progress' },
+      { kind: 'finished', summary: 'Done.' },
+    ]);
+    await setUp(page);
+    await stubFolderDialog(app, makeRepo());
+    await page.getByRole('button', { name: /Pick a workspace/ }).click();
+    await page.getByLabel('Prompt').fill('build the login page');
+    await page.getByLabel('Prompt').press('Enter');
+    const board = page.getByTestId('task-board');
+    await expect(board.getByLabel('Done')).toContainText('Design the form');
+    await expect(board.getByLabel('Doing')).toContainText('Wire the API');
+    await expect(page.getByTestId('run-log')).toContainText('Task done: Design the form');
+    await app.close();
+  });
+
   test("the lead's question opens a dialog, and the answer goes back to it", async () => {
     const question = { question: 'Which database?', header: 'Storage', options: [{ label: 'SQLite', description: 'one file' }, { label: 'Postgres', description: 'a server' }], multiSelect: false };
     const { app, page } = await launch([{ kind: 'ask', agentId: 'lead', questions: [question] }, { kind: 'finished', summary: 'Done.' }]);

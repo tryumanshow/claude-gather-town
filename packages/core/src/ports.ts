@@ -2,7 +2,7 @@ import type { DomainEvent, EventEnvelope, PermissionDecision, Question, RunMode,
 
 /** What an agent runtime reports while it works. Run lifecycle events belong to the core, not the runtime. */
 export type RuntimeEvent =
-  | Extract<DomainEvent, { kind: 'agent_message' | 'tool_used' | 'tool_result' | 'subagent_spawned' | 'subagent_completed' | 'usage_updated' | 'session_opened' }>
+  | Extract<DomainEvent, { kind: 'agent_message' | 'tool_used' | 'tool_result' | 'subagent_spawned' | 'subagent_completed' | 'usage_updated' | 'session_opened' | 'board_task' }>
   | { kind: 'finished'; summary: string };
 
 export interface ToolGateRequest {

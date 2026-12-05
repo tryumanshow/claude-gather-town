@@ -47,6 +47,8 @@ export interface RunView {
   continuesRunId: string | null;
   /** Whether Claude Code saved this run's conversation, so a later run can continue it. */
   sessionSaved: boolean;
+  /** The agents' task list, in the order tasks were created. */
+  board: readonly BoardTask[];
   /** The user's latest message during the run. */
   lastUserMessage: { seq: number; text: string } | null;
   /** Set by a user message until the lead's next message, its reply. */
@@ -77,6 +79,14 @@ const WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 
 function relativeTo(path: string, dir: string): string {
   const sep = path[dir.length];
   return path.startsWith(dir) && (sep === '/' || sep === '\\') ? path.slice(dir.length + 1) : path;
+}
+
+export interface BoardTask {
+  taskId: string;
+  subject: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  /** The agent that last changed it. */
+  agentKey: string;
 }
 
 export interface QuestionView {
@@ -138,6 +148,14 @@ function runNotes(event: DomainEvent & { kind: 'run_started' }): string {
   return notes.length > 0 ? ` (${notes.join(', ')})` : '';
 }
 
+const BOARD_VERB = { pending: 'Task added', in_progress: 'Task started', completed: 'Task done', deleted: 'Task dropped' } as const;
+
+function boardText(event: DomainEvent & { kind: 'board_task' }, board: readonly BoardTask[]): string {
+  const verb = event.status ? BOARD_VERB[event.status] : 'Task renamed';
+  const subject = event.subject ?? board.find((t) => t.taskId === event.taskId)?.subject ?? `#${event.taskId}`;
+  return `${verb}: ${subject}`;
+}
+
 function answerText(event: DomainEvent & { kind: 'question_answered' }): string {
   const answers = Object.values(event.answers);
   if (event.answeredBy !== 'user') return `Question closed unanswered (${event.answeredBy})`;
@@ -145,7 +163,8 @@ function answerText(event: DomainEvent & { kind: 'question_answered' }): string 
   return `You answered: ${answers.join('; ')}`;
 }
 
-function logText(event: DomainEvent): string {
+/** One log line. `before` is the state the event applies to, for names an update leaves out. */
+function logText(event: DomainEvent, before: WorldState, runId: string): string {
   switch (event.kind) {
     case 'run_started': return `${event.mode === 'write' ? 'Write' : 'Read-only'} run${runNotes(event)}: ${event.prompt}`;
     case 'agent_message': return event.text;
@@ -158,6 +177,7 @@ function logText(event: DomainEvent): string {
     case 'usage_updated': return `${event.turns} turns, $${event.costUsd.toFixed(4)}`;
     case 'session_opened': return 'Conversation saved; the next prompt can continue it.';
     case 'user_message': return event.text;
+    case 'board_task': return boardText(event, before.runs[runId]?.board ?? []);
     case 'question_asked': return `Asks: ${event.questions.map((q) => q.question).join(' / ')}`;
     case 'question_answered': return answerText(event);
     case 'workspace_resolved': return `${event.action} → ${event.outcome}. ${event.detail}`.trim();
@@ -198,6 +218,19 @@ function recordFile(state: WorldState, runId: string, agentKey: string, seq: num
   return { ...state, runs: { ...state.runs, [runId]: { ...run, files: { ...run.files, [path]: { access, agentKey, seq } } } } };
 }
 
+/** The board after a task-list change: a new task joins the end, a deleted one leaves. */
+function moveTask(board: readonly BoardTask[], event: DomainEvent & { kind: 'board_task' }, agentKey: string): BoardTask[] {
+  if (event.status === 'deleted') return board.filter((t) => t.taskId !== event.taskId);
+  const existing = board.find((t) => t.taskId === event.taskId);
+  const task: BoardTask = {
+    taskId: event.taskId,
+    subject: event.subject ?? existing?.subject ?? `Task #${event.taskId}`,
+    status: event.status ?? existing?.status ?? 'pending',
+    agentKey,
+  };
+  return existing ? board.map((t) => (t.taskId === event.taskId ? task : t)) : [...board, task];
+}
+
 /** Ends a run: every agent still working stops, and its open prompts close. */
 function endRun(state: WorldState, runId: string, status: AgentStatus, seq: number): WorldState {
   const agents = { ...state.agents };
@@ -221,7 +254,7 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
         runs: {
           ...state.runs,
           [runId]: {
-            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget, model: event.model ?? null, continuesRunId: event.continuesRunId ?? null, sessionSaved: false, lastUserMessage: null, awaitingReply: false, cwd: event.cwd, files: {},
+            runId, prompt: event.prompt, mode: event.mode, workspacePath: event.workspacePath, budget: event.budget, model: event.model ?? null, continuesRunId: event.continuesRunId ?? null, sessionSaved: false, board: [], lastUserMessage: null, awaitingReply: false, cwd: event.cwd, files: {},
             startedAt: at, status: 'running', summary: null, failure: null, usage: { turns: 0, costUsd: 0 }, resolution: null,
           },
         },
@@ -254,6 +287,8 @@ function apply(state: WorldState, { runId, seq, at, event }: EventEnvelope): Wor
     }
     case 'subagent_completed':
       return setAgent(state, key!, { status: event.status === 'completed' ? 'done' : event.status, activity: 'idle', endedSeq: seq });
+    case 'board_task':
+      return setRun(state, runId, { board: moveTask(state.runs[runId]?.board ?? [], event, key!) });
     case 'question_asked':
       return setAgent(
         { ...state, questions: { ...state.questions, [event.requestId]: { requestId: event.requestId, runId, agentKey: key!, questions: event.questions } } },
@@ -299,7 +334,7 @@ export function reduce(state: WorldState, envelope: EventEnvelope): WorldState {
   const key = id ? agentKey(runId, id) : null;
   let next = apply(state, envelope);
   if (key) next = setAgent(next, key, { lastActiveSeq: seq });
-  const entry: LogEntry = { runId, seq, at, agentKey: key, kind: event.kind, text: logText(event) };
+  const entry: LogEntry = { runId, seq, at, agentKey: key, kind: event.kind, text: logText(event, state, runId) };
   const log = next.log.length >= LOG_LIMIT ? [...next.log.slice(next.log.length - LOG_LIMIT + 1), entry] : [...next.log, entry];
   return { ...next, log, lastSeq: { ...next.lastSeq, [runId]: seq } };
 }

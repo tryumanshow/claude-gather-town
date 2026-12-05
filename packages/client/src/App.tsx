@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AuthStatus, Model, ModelAuth, RunMode, Strategy } from '@theater/protocol';
 import { PhaserGame } from './PhaserGame.tsx';
 import { RunSummary } from './components/RunSummary.tsx';
+import { TaskBoard } from './components/TaskBoard.tsx';
 import { TeamPanel } from './components/TeamPanel.tsx';
 import { CommandInput } from './components/CommandInput.tsx';
 import { HelpOverlay } from './components/HelpOverlay.tsx';
@@ -181,6 +182,7 @@ export default function App() {
         )}
         <div data-testid="side-panel" style={{ flex: 1, minWidth: 0, display: panelOpen ? 'flex' : 'none', flexDirection: 'column' }}>
           <TeamPanel agents={agents} />
+          <TaskBoard tasks={run?.board ?? []} />
           <RunLog world={world} runId={run?.runId ?? null} />
           {run && <RunSummary run={run} />}
           {workspace && (

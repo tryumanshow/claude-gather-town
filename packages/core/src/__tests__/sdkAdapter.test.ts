@@ -67,6 +67,18 @@ describe('SdkEventMapper', () => {
     expect(mapper.map(result({ subtype: 'success', result: 'pelican' }))).toContainEqual({ kind: 'finished', summary: 'pelican' });
   });
 
+  it("puts the agent's task list on the board: created tasks get their id from the result, updates move them", () => {
+    const mapper = new SdkEventMapper();
+    const result = (id: string, text: string) =>
+      msg({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: false, content: text }] } });
+    mapper.map(assistant([{ type: 'tool_use', id: 'c1', name: 'TaskCreate', input: { subject: 'Write the form', description: 'd' } }]));
+    expect(mapper.map(result('c1', 'Task #1 created successfully: Write the form'))).toContainEqual(
+      { kind: 'board_task', agentId: 'lead', taskId: '1', subject: 'Write the form', status: 'pending' },
+    );
+    mapper.map(assistant([{ type: 'tool_use', id: 'u1', name: 'TaskUpdate', input: { taskId: '1', status: 'in_progress' } }]));
+    expect(mapper.map(result('u1', 'Updated task #1 status'))).toContainEqual({ kind: 'board_task', agentId: 'lead', taskId: '1', status: 'in_progress' });
+  });
+
   it('resolves hook calls from a subagent through its task id', () => {
     const mapper = new SdkEventMapper();
     mapper.map(msg({ type: 'system', subtype: 'task_started', task_id: 'task-9', tool_use_id: 'agent-1', description: 'x' }));

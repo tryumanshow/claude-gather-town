@@ -30,6 +30,8 @@ function resultText(content: unknown): string {
   return '';
 }
 
+const BOARD_STATUSES = ['pending', 'in_progress', 'completed', 'deleted'] as const;
+
 /**
  * Translates Claude Agent SDK messages into runtime events. SDK types stop here:
  * nothing outside this adapter sees an SDKMessage.
@@ -46,6 +48,8 @@ export class SdkEventMapper {
   /** Delegation calls seen, and the subagents already reported finished, so each ends exactly once. */
   private readonly spawned = new Set<string>();
   private readonly finished = new Set<string>();
+  /** Task-list calls awaiting their result, by tool_use id. */
+  private readonly boardCalls = new Map<string, { tool: 'TaskCreate' | 'TaskUpdate'; agentId: string; input: Record<string, unknown> }>();
   /** Subagents whose task started; they end with the task's notification. */
   private readonly tasks = new Set<string>();
 
@@ -84,6 +88,7 @@ export class SdkEventMapper {
           this.spawned.add(block.id);
           events.push({ kind: 'subagent_spawned', agentId: block.id, parentAgentId: agentId, personaId, description });
         } else {
+          if (block.name === 'TaskCreate' || block.name === 'TaskUpdate') this.boardCalls.set(block.id, { tool: block.name, agentId, input });
           const filePath = toolPath(input);
           events.push({
             kind: 'tool_used',
@@ -95,6 +100,7 @@ export class SdkEventMapper {
           });
         }
       } else if (role === 'user' && block.type === 'tool_result' && block.tool_use_id) {
+        if (block.is_error !== true) events.push(...this.boardEvent(block.tool_use_id, resultText(block.content)));
         events.push({
           kind: 'tool_result',
           agentId,
@@ -126,6 +132,22 @@ export class SdkEventMapper {
       return this.finish(m.tool_use_id, status);
     }
     return [];
+  }
+
+  /** A task-list call that succeeded, as a board change. TaskCreate's id comes from its result ("Task #3 created"). */
+  private boardEvent(toolUseId: string, result: string): RuntimeEvent[] {
+    const call = this.boardCalls.get(toolUseId);
+    if (!call) return [];
+    this.boardCalls.delete(toolUseId);
+    const subject = typeof call.input.subject === 'string' ? call.input.subject : undefined;
+    if (call.tool === 'TaskCreate') {
+      const taskId = /#(\S+)/.exec(result)?.[1];
+      return taskId ? [{ kind: 'board_task', agentId: call.agentId, taskId, ...(subject ? { subject } : {}), status: 'pending' }] : [];
+    }
+    const taskId = call.input.taskId;
+    const status = BOARD_STATUSES.find((s) => s === call.input.status);
+    if (typeof taskId !== 'string') return [];
+    return [{ kind: 'board_task', agentId: call.agentId, taskId, ...(subject ? { subject } : {}), ...(status ? { status } : {}) }];
   }
 
   private finish(agentId: string, status: 'completed' | 'failed' | 'stopped'): RuntimeEvent[] {

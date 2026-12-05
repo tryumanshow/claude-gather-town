@@ -159,4 +159,19 @@ describe.skipIf(!apiKey)('ClaudeSdkRuntime smoke', { timeout: 180_000 }, () => {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'question_answered', answeredBy: 'user' }));
     expect(events.at(-1)).toMatchObject({ kind: 'run_completed', summary: expect.stringMatching(/blue/i) });
   });
+
+  it("records the agent's task list for the board", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gather-board-'));
+    const repo = join(root, 'repo');
+    execFileSync('git', ['init', '-q', repo]);
+    const { service, store } = smokeService(root, { maxTurns: 8, maxUsd: 0.25, timeoutMs: 90_000 });
+    const { runId, done } = await service.start({
+      prompt: 'Create a task list with two tasks for "add a login page" using your task tools, mark the first one completed, then reply DONE. Do not do the work.',
+      mode: 'read', workspacePath: repo, model: 'claude-haiku-5-5',
+    });
+    await done;
+    const board = store.read(runId, 0).map((e) => e.event).filter((e) => e.kind === 'board_task');
+    expect(board.filter((e) => e.status === 'pending').length).toBeGreaterThanOrEqual(2);
+    expect(board).toContainEqual(expect.objectContaining({ status: 'completed' }));
+  });
 });
