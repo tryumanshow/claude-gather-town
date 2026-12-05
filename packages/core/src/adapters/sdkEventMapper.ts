@@ -101,7 +101,9 @@ export class SdkEventMapper {
         }
       } else if (role === 'user' && block.type === 'tool_result' && block.tool_use_id) {
         if (block.is_error !== true) events.push(...this.boardEvent(block.tool_use_id, resultText(block.content)));
-        events.push({
+        // A subagent call's successful result is Claude Code's hand-back text, not news: the completion says it.
+        const handBack = this.spawned.has(block.tool_use_id) && block.is_error !== true;
+        if (!handBack) events.push({
           kind: 'tool_result',
           agentId,
           toolUseId: block.tool_use_id,

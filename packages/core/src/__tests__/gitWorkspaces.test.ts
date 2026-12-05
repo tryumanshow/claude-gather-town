@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -27,6 +27,14 @@ describe('GitWorkspaces', { timeout: 20_000 }, () => {
     expect(git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(runBranch('r1'));
     writeFileSync(join(cwd, 'a.txt'), 'changed by agent\n');
     expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\n');
+  });
+
+  it('gives the run its folder as a real path, as Claude Code reports file paths (macOS /var is /private/var)', async () => {
+    const { repo, workspaces } = makeRepo();
+    const write = await workspaces.prepare('r-real', repo, 'write');
+    expect(write.cwd).toBe(realpathSync(write.cwd));
+    const read = await workspaces.prepare('r-read', repo, 'read');
+    expect(read.cwd).toBe(realpathSync(repo));
   });
 
   it("lists what a run changed: new, edited and deleted files, committed by the agent or not", async () => {
@@ -105,6 +113,6 @@ describe('GitWorkspaces', { timeout: 20_000 }, () => {
     const { workspaces } = makeRepo();
     const plain = mkdtempSync(join(tmpdir(), 'plain-'));
     await expect(workspaces.prepare('r1', plain, 'write')).rejects.toThrow(/git repository/);
-    expect(await workspaces.prepare('r2', plain, 'read')).toEqual({ cwd: plain });
+    expect(await workspaces.prepare('r2', plain, 'read')).toEqual({ cwd: realpathSync(plain) });
   });
 });

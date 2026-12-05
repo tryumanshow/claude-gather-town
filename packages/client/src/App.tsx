@@ -200,6 +200,7 @@ export default function App() {
         onHelp={() => setShowHelp(true)}
         runs={runChoices(world)}
         onView={(runId) => void openRun(runId)}
+        viewingPast={view !== null}
       />
       {view && (
         <ReplayBar

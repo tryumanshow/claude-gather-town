@@ -21,9 +21,14 @@ const TOOL_ICONS: Record<string, string> = {
 export function PermissionDialog({ request, onAnswer }: Props) {
   useEffect(() => {
     if (!request) return;
+    // The dialog takes the keyboard: a Y or N meant for it must not land in the prompt box.
+    (document.activeElement as HTMLElement | null)?.blur();
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'y' || e.key === 'Y') onAnswer(request.requestId, true);
-      if (e.key === 'n' || e.key === 'N' || e.key === 'Escape') onAnswer(request.requestId, false);
+      const allow = e.key === 'y' || e.key === 'Y';
+      const deny = e.key === 'n' || e.key === 'N' || e.key === 'Escape';
+      if (!allow && !deny) return;
+      e.preventDefault();
+      onAnswer(request.requestId, allow);
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);

@@ -19,6 +19,7 @@ test.describe('controls', () => {
   test('a past run can be opened, replayed at a chosen speed, and left for live', async () => {
     const { app, page } = await launch([
       { kind: 'agent_message', agentId: 'lead', text: 'Looking around.' },
+      { kind: 'wait', ms: 1500 },
       { kind: 'subagent_spawned', agentId: 's1', parentAgentId: 'lead', personaId: 'jordan', description: 'help' },
       { kind: 'subagent_completed', agentId: 's1', status: 'completed' },
       { kind: 'finished', summary: 'Done.' },
@@ -43,7 +44,11 @@ test.describe('controls', () => {
 
     await page.getByLabel('Replay speed').selectOption('3');
     await bar.getByRole('button', { name: /Replay/ }).click();
-    await expect(bar.getByRole('button', { name: /Pause/ })).toBeVisible();
+    await bar.getByRole('button', { name: /Pause/ }).click();
+    // Paused mid-run: the past run shows as running, but offers no actions on it.
+    await expect(page.getByTestId('run-status')).toHaveText('running');
+    await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+    await bar.getByRole('button', { name: /Replay/ }).click();
     await expect(page.getByTestId('replay-progress')).toHaveText(/^(\d+) \/ \1$/, { timeout: 15_000 });
     await expect(bar.getByRole('button', { name: /Replay/ })).toBeVisible();
 

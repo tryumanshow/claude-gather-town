@@ -5,6 +5,9 @@ directories:
 # Release workflow uploads here; a draft until someone publishes it.
 publish:
   provider: github
+  # Named outright: electron-builder cannot always read it from .git/config on CI (the Linux job on main failed).
+  owner: tryumanshow
+  repo: claude-gather-town
   releaseType: draft
 files:
   - dist/**/*
