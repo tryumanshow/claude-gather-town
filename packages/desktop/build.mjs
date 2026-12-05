@@ -25,6 +25,10 @@ const spawnHelper = join(ptyDir, 'prebuilds', `${process.platform}-${process.arc
 if (existsSync(spawnHelper)) chmodSync(spawnHelper, 0o755);
 
 // The renderer is the game client, built by Vite and served to the window from dist/renderer.
-execFileSync('npm', ['run', 'build'], { cwd: '../client', stdio: 'inherit' });
+// Under `npm run`, npm's own script runs on this Node, which works on every OS; Windows has no plain `npm`
+// executable (it is npm.cmd), so a direct `node build.mjs` there goes through the shell.
+const npmCli = process.env.npm_execpath;
+if (npmCli) execFileSync(process.execPath, [npmCli, 'run', 'build'], { cwd: '../client', stdio: 'inherit' });
+else execFileSync('npm', ['run', 'build'], { cwd: '../client', stdio: 'inherit', shell: process.platform === 'win32' });
 rmSync('dist/renderer', { recursive: true, force: true });
 cpSync('../client/dist', 'dist/renderer', { recursive: true });
